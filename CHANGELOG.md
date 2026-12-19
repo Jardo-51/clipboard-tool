@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- [#15](https://github.com/Jardo-51/clipboard-tool/issues/15) The popup now opens with the latest copied item selected (the first
-  one below the favorites) instead of the first favorite.
+- [#15](https://github.com/Jardo-51/clipboard-tool/issues/15) The popup now opens with the first item below the favorites selected
+  (usually the latest copied one, or an item you just unstarred) instead of the first favorite.
 
 ### Fixed
 

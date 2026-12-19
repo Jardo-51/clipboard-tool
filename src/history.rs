@@ -92,13 +92,21 @@ impl HistoryStore {
         self.items.iter().take_while(|e| e.favorite).count()
     }
 
-    /// Index of the most recently copied entry that isn't a favorite — the row
-    /// the popup highlights when it opens, because that is what the user
-    /// usually wants to paste. Favorites sit above it, so index 0 would land on
-    /// an entry pinned there long ago rather than on the latest copy.
+    /// Index of the top of the unstarred block — the row the popup highlights
+    /// when it opens. Favorites sit above it, so index 0 would land on an entry
+    /// pinned there long ago rather than on what the user wants to paste next.
+    ///
+    /// That row is usually the latest copy, but not always: [`toggle_favorite`]
+    /// puts a just-unstarred entry at the top of the block however old it is,
+    /// because entries carry no timestamp to restore its real age with. Landing
+    /// on it is intended — the user just reached for that row — so this means
+    /// "the newest copy *or* the most recently unstarred entry", not strictly
+    /// the most recently copied one.
     ///
     /// When nothing is unstarred (an empty history, or one holding only
     /// favorites) there is no such entry, and this falls back to the top row.
+    ///
+    /// [`toggle_favorite`]: Self::toggle_favorite
     pub fn newest_unstarred(&self) -> usize {
         let favorites = self.favorite_count();
         if favorites < self.items.len() {
@@ -723,6 +731,19 @@ mod tests {
         // ["b", "a", "c"] — "c" is the latest copy under the two favorites.
         assert_eq!(h.newest_unstarred(), 2);
         assert_eq!(h.get(h.newest_unstarred()).unwrap().text.as_ref(), "c");
+    }
+
+    #[test]
+    fn newest_unstarred_lands_on_a_just_unstarred_entry() {
+        // Unstarring moves an entry to the top of the unstarred block however
+        // old it is, so it, not the latest copy, is the row the popup opens on.
+        let mut h = HistoryStore::new(5);
+        h.push("old".into());
+        h.toggle_favorite("old");
+        h.push("new".into());
+        h.toggle_favorite("old");
+        // ["old", "new"] — "old" was unstarred after "new" was copied.
+        assert_eq!(h.get(h.newest_unstarred()).unwrap().text.as_ref(), "old");
     }
 
     #[test]

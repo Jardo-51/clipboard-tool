@@ -383,7 +383,8 @@ impl PopupApp {
 
     fn show_popup(&mut self, ctx: &egui::Context) {
         self.visible = true;
-        // Start on the latest copy rather than on the favorites pinned above it.
+        // Start on the top of the unstarred block (usually the latest copy)
+        // rather than on the favorites pinned above it.
         self.selected = self
             .shared
             .history

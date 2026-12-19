@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [#15](https://github.com/Jardo-51/clipboard-tool/issues/15) The popup now opens with the first item below the favorites selected
+  (usually the latest copied one, or an item you just unstarred) instead of the first favorite.
+
 ### Fixed
 
 - [#12](https://github.com/Jardo-51/clipboard-tool/issues/12) GNOME Shell up to version 46 on Xorg no longer crashes when switching back

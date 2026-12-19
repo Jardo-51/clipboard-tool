@@ -92,6 +92,26 @@ impl HistoryStore {
         self.items.iter().take_while(|e| e.favorite).count()
     }
 
+    /// Index of the top of the unstarred block — the row the popup highlights
+    /// when it opens. Favorites sit above it, so index 0 would land on an entry
+    /// pinned there long ago rather than on what the user wants to paste next.
+    ///
+    /// That row is usually the latest copy, but not always: [`toggle_favorite`]
+    /// puts a just-unstarred entry at the top of the block however old it is,
+    /// because entries carry no timestamp to restore its real age with. Landing
+    /// on it is intended — the user just reached for that row — so this means
+    /// "the newest copy *or* the most recently unstarred entry", not strictly
+    /// the most recently copied one.
+    ///
+    /// `None` when nothing is unstarred (an empty history, or one holding only
+    /// favorites). What to highlight then is the popup's call, not the store's.
+    ///
+    /// [`toggle_favorite`]: Self::toggle_favorite
+    pub fn newest_unstarred(&self) -> Option<usize> {
+        let favorites = self.favorite_count();
+        (favorites < self.items.len()).then_some(favorites)
+    }
+
     /// Position of the entry whose contents equal `value`.
     ///
     /// Contents identify an entry throughout this module (see [`remove`]); at
@@ -694,6 +714,52 @@ mod tests {
         h.push("fresh".into());
         assert_eq!(texts(&h), ["keep me", "fresh"]);
         assert_eq!(flags(&h), [true, false]);
+    }
+
+    #[test]
+    fn newest_unstarred_skips_the_favorites() {
+        let mut h = HistoryStore::new(5);
+        h.push("a".into());
+        h.push("b".into());
+        h.push("c".into());
+        h.toggle_favorite("a");
+        h.toggle_favorite("b");
+        // ["b", "a", "c"] — "c" is the latest copy under the two favorites.
+        assert_eq!(h.newest_unstarred(), Some(2));
+        assert_eq!(h.get(2).unwrap().text.as_ref(), "c");
+    }
+
+    #[test]
+    fn newest_unstarred_lands_on_a_just_unstarred_entry() {
+        // Unstarring moves an entry to the top of the unstarred block however
+        // old it is, so it, not the latest copy, is the row the popup opens on.
+        let mut h = HistoryStore::new(5);
+        h.push("old".into());
+        h.toggle_favorite("old");
+        h.push("new".into());
+        h.toggle_favorite("old");
+        // ["old", "new"] — "old" was unstarred after "new" was copied.
+        assert_eq!(h.newest_unstarred(), Some(0));
+        assert_eq!(h.get(0).unwrap().text.as_ref(), "old");
+    }
+
+    #[test]
+    fn newest_unstarred_is_the_top_row_without_favorites() {
+        let mut h = HistoryStore::new(5);
+        h.push("a".into());
+        h.push("b".into());
+        assert_eq!(h.newest_unstarred(), Some(0));
+    }
+
+    #[test]
+    fn newest_unstarred_is_none_when_nothing_is_unstarred() {
+        let mut h = HistoryStore::new(5);
+        assert_eq!(h.newest_unstarred(), None, "an empty history");
+        h.push("a".into());
+        h.push("b".into());
+        h.toggle_favorite("a");
+        h.toggle_favorite("b");
+        assert_eq!(h.newest_unstarred(), None);
     }
 
     #[test]

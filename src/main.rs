@@ -383,7 +383,16 @@ impl PopupApp {
 
     fn show_popup(&mut self, ctx: &egui::Context) {
         self.visible = true;
-        self.selected = 0;
+        // Start on the top of the unstarred block (usually the latest copy)
+        // rather than on the favorites pinned above it; with nothing unstarred,
+        // fall back to the top row.
+        self.selected = self
+            .shared
+            .history
+            .lock()
+            .ok()
+            .and_then(|h| h.newest_unstarred())
+            .unwrap_or(0);
         self.focused_once = false;
         self.scroll_to_selection = true;
         center_on_screen(ctx);

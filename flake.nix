@@ -73,7 +73,9 @@
 
         clipboard-tool = rustPlatform.buildRustPackage {
           pname = "clipboard-tool";
-          version = "0.1.0";
+          # Read from Cargo.toml so the derivation name can't drift from the
+          # crate version, which makes the store path a reliable freshness check.
+          version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
           src = pkgs.lib.cleanSourceWith {
             src = ./.;
             # Keep target/ and result/ out of the store-copied source.

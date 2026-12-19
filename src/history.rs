@@ -92,6 +92,22 @@ impl HistoryStore {
         self.items.iter().take_while(|e| e.favorite).count()
     }
 
+    /// Index of the most recently copied entry that isn't a favorite — the row
+    /// the popup highlights when it opens, because that is what the user
+    /// usually wants to paste. Favorites sit above it, so index 0 would land on
+    /// an entry pinned there long ago rather than on the latest copy.
+    ///
+    /// When nothing is unstarred (an empty history, or one holding only
+    /// favorites) there is no such entry, and this falls back to the top row.
+    pub fn newest_unstarred(&self) -> usize {
+        let favorites = self.favorite_count();
+        if favorites < self.items.len() {
+            favorites
+        } else {
+            0
+        }
+    }
+
     /// Position of the entry whose contents equal `value`.
     ///
     /// Contents identify an entry throughout this module (see [`remove`]); at
@@ -694,6 +710,38 @@ mod tests {
         h.push("fresh".into());
         assert_eq!(texts(&h), ["keep me", "fresh"]);
         assert_eq!(flags(&h), [true, false]);
+    }
+
+    #[test]
+    fn newest_unstarred_skips_the_favorites() {
+        let mut h = HistoryStore::new(5);
+        h.push("a".into());
+        h.push("b".into());
+        h.push("c".into());
+        h.toggle_favorite("a");
+        h.toggle_favorite("b");
+        // ["b", "a", "c"] — "c" is the latest copy under the two favorites.
+        assert_eq!(h.newest_unstarred(), 2);
+        assert_eq!(h.get(h.newest_unstarred()).unwrap().text.as_ref(), "c");
+    }
+
+    #[test]
+    fn newest_unstarred_is_the_top_row_without_favorites() {
+        let mut h = HistoryStore::new(5);
+        h.push("a".into());
+        h.push("b".into());
+        assert_eq!(h.newest_unstarred(), 0);
+    }
+
+    #[test]
+    fn newest_unstarred_falls_back_to_the_top_when_everything_is_starred() {
+        let mut h = HistoryStore::new(5);
+        assert_eq!(h.newest_unstarred(), 0, "an empty history");
+        h.push("a".into());
+        h.push("b".into());
+        h.toggle_favorite("a");
+        h.toggle_favorite("b");
+        assert_eq!(h.newest_unstarred(), 0);
     }
 
     #[test]

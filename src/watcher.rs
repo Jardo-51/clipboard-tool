@@ -230,6 +230,12 @@ impl Reader {
             Ok(Some(text)) => ReadOutcome::Text(text),
             Ok(None) => ReadOutcome::Nothing,
             Err(ReadError::Timeout) => ReadOutcome::TimedOut,
+            // The connection is still open. Keep the reader, so its window
+            // stays alive for any reply still queued at the owner.
+            Err(e @ (ReadError::Protocol(_) | ReadError::NoServerTime)) => {
+                eprintln!("clipboard read failed: {e}");
+                ReadOutcome::Nothing
+            }
             Err(e @ ReadError::Connection(_)) => {
                 eprintln!("clipboard read failed: {e}");
                 self.0 = None;

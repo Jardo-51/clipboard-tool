@@ -67,7 +67,16 @@ const PROPERTY_POOL: usize = 4;
 pub enum ReadError {
     /// The owner didn't answer in time. Its request may still be queued.
     Timeout,
-    /// The X connection failed. The reader should be replaced.
+    /// The X server refused a request, e.g. with `BadAlloc` for a reply too
+    /// large to hold. The connection is still fine, so the reader and its
+    /// window must be kept: dropping them would destroy the window while
+    /// requests from earlier reads may still be queued at the owner.
+    Protocol(String),
+    /// The X server didn't report its time. As with [`Protocol`](Self::Protocol),
+    /// the connection is still open, so the reader and its window must be kept.
+    NoServerTime,
+    /// The X connection failed. The reader should be replaced; the server has
+    /// already destroyed the window along with the connection.
     Connection(String),
 }
 
@@ -75,6 +84,8 @@ impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ReadError::Timeout => write!(f, "the clipboard owner did not answer in time"),
+            ReadError::Protocol(e) => write!(f, "X11 protocol error: {e}"),
+            ReadError::NoServerTime => write!(f, "the X server did not report its time"),
             ReadError::Connection(e) => write!(f, "X11 connection error: {e}"),
         }
     }
@@ -88,13 +99,22 @@ impl From<ConnectionError> for ReadError {
 
 impl From<ReplyError> for ReadError {
     fn from(e: ReplyError) -> Self {
-        ReadError::Connection(e.to_string())
+        match e {
+            ReplyError::ConnectionError(e) => e.into(),
+            ReplyError::X11Error(e) => ReadError::Protocol(format!("{e:?}")),
+        }
     }
 }
 
 impl From<ReplyOrIdError> for ReadError {
     fn from(e: ReplyOrIdError) -> Self {
-        ReadError::Connection(e.to_string())
+        match e {
+            ReplyOrIdError::ConnectionError(e) => e.into(),
+            ReplyOrIdError::X11Error(e) => ReadError::Protocol(format!("{e:?}")),
+            // Only creating the window allocates an ID, and without a window
+            // there is no reader to keep.
+            ReplyOrIdError::IdsExhausted => ReadError::Connection(e.to_string()),
+        }
     }
 }
 
@@ -184,6 +204,10 @@ pub struct X11TextReader {
     atoms: Atoms,
     /// Index into `atoms.properties` for the next read.
     next_property: usize,
+    /// How many timestamp requests timed out without the server reporting
+    /// the time yet. Their `PropertyNotify` events may still arrive, and
+    /// carry older times than the one the next read asks for.
+    unreported_times: usize,
 }
 
 impl X11TextReader {
@@ -221,6 +245,7 @@ impl X11TextReader {
             window,
             atoms,
             next_property: 0,
+            unreported_times: 0,
         })
     }
 
@@ -345,7 +370,7 @@ impl X11TextReader {
     /// also what makes each read's replies recognizable: the owner echoes it.
     /// Appending zero bytes to a property changes nothing but still produces a
     /// `PropertyNotify`, which carries the time.
-    fn server_time(&self) -> Result<Timestamp, ReadError> {
+    fn server_time(&mut self) -> Result<Timestamp, ReadError> {
         self.conn.change_property8(
             PropMode::APPEND,
             self.window,
@@ -360,14 +385,21 @@ impl X11TextReader {
                 Some(Event::PropertyNotify(event))
                     if event.window == self.window && event.atom == self.atoms.timestamp =>
                 {
+                    // The server answers in order, so the events for requests
+                    // that timed out come first. Their times are older than
+                    // this read, and an owner may refuse a request dated
+                    // before it took the clipboard.
+                    if self.unreported_times > 0 {
+                        self.unreported_times -= 1;
+                        continue;
+                    }
                     return Ok(event.time);
                 }
                 // Late replies to abandoned reads can arrive here too.
                 Some(_) => {}
                 None => {
-                    return Err(ReadError::Connection(
-                        "the X server did not report its time".into(),
-                    ))
+                    self.unreported_times += 1;
+                    return Err(ReadError::NoServerTime);
                 }
             }
         }
@@ -478,6 +510,50 @@ mod tests {
             ..REQUEST
         });
         assert!(REQUEST.is_answered_by(&current_time));
+    }
+
+    fn bad_alloc() -> x11rb::x11_utils::X11Error {
+        x11rb::x11_utils::X11Error {
+            error_kind: x11rb::protocol::ErrorKind::Alloc,
+            error_code: 11,
+            sequence: 0,
+            bad_value: 0,
+            minor_opcode: 0,
+            major_opcode: 20,
+            extension_name: None,
+            request_name: Some("GetProperty"),
+        }
+    }
+
+    #[test]
+    fn an_x11_error_keeps_the_reader() {
+        // The connection survives a refused request, and so must the window.
+        assert!(matches!(
+            ReadError::from(ReplyError::X11Error(bad_alloc())),
+            ReadError::Protocol(_)
+        ));
+        assert!(matches!(
+            ReadError::from(ReplyOrIdError::X11Error(bad_alloc())),
+            ReadError::Protocol(_)
+        ));
+    }
+
+    #[test]
+    fn a_broken_connection_replaces_the_reader() {
+        assert!(matches!(
+            ReadError::from(ConnectionError::UnknownError),
+            ReadError::Connection(_)
+        ));
+        assert!(matches!(
+            ReadError::from(ReplyError::ConnectionError(ConnectionError::UnknownError)),
+            ReadError::Connection(_)
+        ));
+        assert!(matches!(
+            ReadError::from(ReplyOrIdError::ConnectionError(
+                ConnectionError::UnknownError
+            )),
+            ReadError::Connection(_)
+        ));
     }
 
     #[test]

@@ -6,9 +6,10 @@
 //! such a session can't answer a read, so the watcher holds its reads until the
 //! session is active again (see [`crate::watcher`]).
 //!
-//! If logind can't be reached (no systemd, no system bus), the session is
-//! assumed to be active for as long as the process runs, which is what the
-//! watcher did before it knew about sessions at all.
+//! If logind can't be reached (no systemd, no system bus), or stops reporting
+//! the session's state, the session is assumed to be active for as long as the
+//! process runs, which is what the watcher did before it knew about sessions
+//! at all.
 
 /// Spawn a background listener that calls `on_change(active)` with the
 /// session's `Active` property: once with the current value, then on every
@@ -30,17 +31,27 @@ where
             }
         };
 
-        if let Err(e) = runtime.block_on(run(on_change)) {
-            eprintln!(
+        match runtime.block_on(run(&on_change)) {
+            Ok(()) => eprintln!(
+                "session: logind stopped reporting whether this login session is active; \
+                 reading the clipboard regardless"
+            ),
+            Err(e) => eprintln!(
                 "session: can't track whether this login session is active ({e}); \
                  reading the clipboard regardless"
-            );
+            ),
         }
+        // Fail open, as when logind can't be reached at all. If the last value
+        // reported was "inactive", every read would otherwise be held until the
+        // process restarts.
+        on_change(true);
     });
 }
 
+/// Report the session's `Active` property until logind stops sending it,
+/// e.g. because the bus connection dropped.
 #[cfg(target_os = "linux")]
-async fn run<F>(on_change: F) -> zbus::Result<()>
+async fn run<F>(on_change: &F) -> zbus::Result<()>
 where
     F: Fn(bool),
 {

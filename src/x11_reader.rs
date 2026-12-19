@@ -833,7 +833,7 @@ mod x_server_tests {
     fn a_late_reply_to_an_abandoned_read_is_ignored() {
         let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
         // Holds the first request, and answers it only when the second one
-        // arrives, just before answering that one.
+        // arrives, a while before answering that one.
         let mut held: Option<SelectionRequestEvent> = None;
         spawn_owner(move |owner, event| {
             let Event::SelectionRequest(request) = event else {
@@ -843,6 +843,11 @@ mod x_server_tests {
                 None => held = Some(*request),
                 Some(late) => {
                     owner.reply(&late, "UTF8_STRING", b"stale");
+                    // Give the reader time to act on the late reply alone.
+                    // Answered back to back, "fresh" would already be in the
+                    // property when the reader looks, and a reader that took
+                    // the late reply for its own would pass all the same.
+                    std::thread::sleep(Duration::from_millis(200));
                     owner.reply(request, "UTF8_STRING", b"fresh");
                 }
             }

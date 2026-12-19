@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 /// Largest single entry the history will record, in bytes.
 ///
-/// Nothing else bounds an entry: the watcher stores whatever `arboard` hands
-/// back, so copying a large file's contents would put tens of megabytes into
-/// memory, into every `snapshot()` and into `history.json`. Capacity alone
-/// doesn't help — it counts items, not bytes.
+/// Nothing else bounds an entry: the watcher stores whatever the clipboard
+/// reader hands back, so copying a large file's contents would put tens of
+/// megabytes into memory, into every `snapshot()` and into `history.json`.
+/// Capacity alone doesn't help — it counts items, not bytes.
 ///
 /// Oversized entries are *skipped* rather than truncated. This is a paste
 /// buffer: a silently shortened entry would be handed to the user later as if

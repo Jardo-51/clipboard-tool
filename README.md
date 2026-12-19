@@ -21,7 +21,9 @@ drops it.
 
 | Concern | Implementation |
 |---|---|
-| Clipboard watch/read/write | `clipboard-master` + `arboard` |
+| Clipboard watch | `clipboard-master` |
+| Clipboard read | `x11rb` on Linux (one requestor window for the life of the process), `arboard` elsewhere |
+| Clipboard write | `arboard` |
 | Popup UI | `egui`/`eframe` (one small native window) |
 | Global hotkey | `global-hotkey` (X11/Windows/macOS) or the XDG GlobalShortcuts portal via `ashpd` (Wayland) |
 | Paste injection | `arboard` (set clipboard) + `enigo` (synthesize Ctrl/Cmd+V) |
@@ -256,6 +258,9 @@ Project layout:
 ```
 src/
   main.rs        # daemon wiring, session detection, CLI, event loop, egui popup
+  watcher.rs     # clipboard watcher; holds reads while the session is inactive
+  x11_reader.rs  # X11 clipboard text reader with a persistent requestor window
+  session.rs     # logind: is this login session the active one? (Linux)
   history.rs     # capped, de-duplicating ring buffer with pinned favorites
   config.rs      # config.toml load/defaults, hotkey parsing
   persist.rs     # JSON history load/save (atomic)

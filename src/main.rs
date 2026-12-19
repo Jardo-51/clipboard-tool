@@ -10,8 +10,8 @@
 //! unless `persist` is turned off in `config.toml`.
 //!
 //! This module owns the shared state and the wiring between those threads; the
-//! pieces live in [`history`], [`persist`], [`config`], [`tray`], [`autostart`],
-//! [`wayland`] and [`platform`].
+//! pieces live in [`history`], [`persist`], [`config`], [`watcher`], [`tray`],
+//! [`autostart`], [`wayland`], [`session`] and [`platform`].
 
 // Hide the console window on Windows in release builds.
 #![cfg_attr(
@@ -24,8 +24,12 @@ mod config;
 mod history;
 mod persist;
 mod platform;
+mod session;
 mod tray;
+mod watcher;
 mod wayland;
+#[cfg(target_os = "linux")]
+mod x11_reader;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -134,7 +138,7 @@ fn main() -> eframe::Result<()> {
     });
 
     // --- Clipboard watcher ------------------------------------------------
-    spawn_clipboard_watcher(shared.clone());
+    watcher::spawn(shared.clone());
 
     // --- Throttled history persistence -------------------------------------
     spawn_persistence(shared.clone());
@@ -345,58 +349,6 @@ fn run_cli() -> Option<i32> {
             Some(2)
         }
     }
-}
-
-/// Spawns a thread that watches the OS clipboard and appends text changes to
-/// the shared history.
-fn spawn_clipboard_watcher(shared: Arc<Shared>) {
-    use clipboard_master::{CallbackResult, ClipboardHandler, Master};
-
-    struct Handler {
-        shared: Arc<Shared>,
-        clipboard: arboard::Clipboard,
-    }
-
-    impl ClipboardHandler for Handler {
-        fn on_clipboard_change(&mut self) -> CallbackResult {
-            if let Ok(text) = self.clipboard.get_text() {
-                let changed = self
-                    .shared
-                    .history
-                    .lock()
-                    .map(|mut hist| hist.push(text))
-                    .unwrap_or(false);
-                if changed {
-                    self.shared.dirty.store(true, Ordering::SeqCst);
-                }
-            }
-            CallbackResult::Next
-        }
-
-        fn on_clipboard_error(&mut self, error: std::io::Error) -> CallbackResult {
-            eprintln!("clipboard watch error: {error}");
-            CallbackResult::Next
-        }
-    }
-
-    std::thread::spawn(move || {
-        let clipboard = match arboard::Clipboard::new() {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("failed to open clipboard: {e}");
-                return;
-            }
-        };
-        let handler = Handler { shared, clipboard };
-        match Master::new(handler) {
-            Ok(mut master) => {
-                if let Err(e) = master.run() {
-                    eprintln!("clipboard master stopped: {e}");
-                }
-            }
-            Err(e) => eprintln!("failed to start clipboard master: {e}"),
-        }
-    });
 }
 
 struct PopupApp {

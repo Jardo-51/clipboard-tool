@@ -33,6 +33,13 @@ gtk = "0.18"
 ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "global_shortcuts"] }
 tokio = { version = "1.53.1", features = ["rt", "net", "time", "macros"] }
 futures-util = "0.3"
+# Reads the clipboard through one window that outlives every request to it
+# (see src/x11_reader.rs). Already in the tree through arboard.
+x11rb = "0.13.2"
+# logind's Session.Active, to hold clipboard reads while the session is in the
+# background (see src/session.rs). Already in the tree through ashpd, whose
+# `tokio` feature this has to match.
+zbus = { version = "5.18.0", default-features = false, features = ["tokio"] }
 
 [profile.release]
 opt-level = "z"     # optimize for size (resource-efficient goal)

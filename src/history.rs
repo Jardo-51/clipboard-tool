@@ -103,17 +103,13 @@ impl HistoryStore {
     /// "the newest copy *or* the most recently unstarred entry", not strictly
     /// the most recently copied one.
     ///
-    /// When nothing is unstarred (an empty history, or one holding only
-    /// favorites) there is no such entry, and this falls back to the top row.
+    /// `None` when nothing is unstarred (an empty history, or one holding only
+    /// favorites). What to highlight then is the popup's call, not the store's.
     ///
     /// [`toggle_favorite`]: Self::toggle_favorite
-    pub fn newest_unstarred(&self) -> usize {
+    pub fn newest_unstarred(&self) -> Option<usize> {
         let favorites = self.favorite_count();
-        if favorites < self.items.len() {
-            favorites
-        } else {
-            0
-        }
+        (favorites < self.items.len()).then_some(favorites)
     }
 
     /// Position of the entry whose contents equal `value`.
@@ -729,8 +725,8 @@ mod tests {
         h.toggle_favorite("a");
         h.toggle_favorite("b");
         // ["b", "a", "c"] — "c" is the latest copy under the two favorites.
-        assert_eq!(h.newest_unstarred(), 2);
-        assert_eq!(h.get(h.newest_unstarred()).unwrap().text.as_ref(), "c");
+        assert_eq!(h.newest_unstarred(), Some(2));
+        assert_eq!(h.get(2).unwrap().text.as_ref(), "c");
     }
 
     #[test]
@@ -743,7 +739,8 @@ mod tests {
         h.push("new".into());
         h.toggle_favorite("old");
         // ["old", "new"] — "old" was unstarred after "new" was copied.
-        assert_eq!(h.get(h.newest_unstarred()).unwrap().text.as_ref(), "old");
+        assert_eq!(h.newest_unstarred(), Some(0));
+        assert_eq!(h.get(0).unwrap().text.as_ref(), "old");
     }
 
     #[test]
@@ -751,18 +748,18 @@ mod tests {
         let mut h = HistoryStore::new(5);
         h.push("a".into());
         h.push("b".into());
-        assert_eq!(h.newest_unstarred(), 0);
+        assert_eq!(h.newest_unstarred(), Some(0));
     }
 
     #[test]
-    fn newest_unstarred_falls_back_to_the_top_when_everything_is_starred() {
+    fn newest_unstarred_is_none_when_nothing_is_unstarred() {
         let mut h = HistoryStore::new(5);
-        assert_eq!(h.newest_unstarred(), 0, "an empty history");
+        assert_eq!(h.newest_unstarred(), None, "an empty history");
         h.push("a".into());
         h.push("b".into());
         h.toggle_favorite("a");
         h.toggle_favorite("b");
-        assert_eq!(h.newest_unstarred(), 0);
+        assert_eq!(h.newest_unstarred(), None);
     }
 
     #[test]

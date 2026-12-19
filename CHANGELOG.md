@@ -9,11 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- GNOME Shell up to version 46 on Xorg no longer crashes when switching back
-  to a user session in which clipboard-tool runs (with several users logged in
-  at once). On Linux the clipboard is now read through one X window that lives
-  as long as the app, and not at all while the session is in the background;
-  a change made in the meantime is read once the session is active again.
+- [#12](https://github.com/Jardo-51/clipboard-tool/issues/12) GNOME Shell up to version 46 on Xorg no longer crashes when switching back
+  to a user session in which clipboard-tool runs (with several users logged in at once).
 
 ## [0.1.0] - 2026-07-29
 

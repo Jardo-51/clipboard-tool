@@ -578,3 +578,278 @@ mod tests {
         );
     }
 }
+
+/// Round trips against a real X server, with a hand-rolled clipboard owner in
+/// the same process. They need a display, so plain `cargo test` skips them;
+/// run them with e.g. `xvfb-run -a cargo test -- --ignored x11_reader`.
+#[cfg(test)]
+mod x_server_tests {
+    use std::sync::{Arc, Mutex};
+
+    use x11rb::protocol::xproto::{
+        ChangeWindowAttributesAux, SelectionRequestEvent, SELECTION_NOTIFY_EVENT,
+    };
+
+    use super::*;
+
+    /// The tests share one display, and with it the one `CLIPBOARD`, so they
+    /// take turns.
+    static DISPLAY: Mutex<()> = Mutex::new(());
+
+    /// What the owner saw of one request.
+    #[derive(Debug, Clone)]
+    struct Seen {
+        target: String,
+        time: Timestamp,
+    }
+
+    /// The test's side of the clipboard: owns `CLIPBOARD` through its own
+    /// connection and window, and hands every event to the test's handler.
+    struct Owner {
+        conn: RustConnection,
+    }
+
+    impl Owner {
+        fn atom(&self, name: &str) -> Atom {
+            self.conn
+                .intern_atom(false, name.as_bytes())
+                .unwrap()
+                .reply()
+                .unwrap()
+                .atom
+        }
+
+        fn name(&self, atom: Atom) -> String {
+            let reply = self.conn.get_atom_name(atom).unwrap().reply().unwrap();
+            String::from_utf8(reply.name).unwrap()
+        }
+
+        /// Answer `request` with `data` as `type_`.
+        fn reply(&self, request: &SelectionRequestEvent, type_: &str, data: &[u8]) {
+            self.conn
+                .change_property8(
+                    PropMode::REPLACE,
+                    request.requestor,
+                    request.property,
+                    self.atom(type_),
+                    data,
+                )
+                .unwrap();
+            self.notify(request, request.property);
+        }
+
+        fn refuse(&self, request: &SelectionRequestEvent) {
+            self.notify(request, NONE);
+        }
+
+        fn notify(&self, request: &SelectionRequestEvent, property: Atom) {
+            let event = SelectionNotifyEvent {
+                response_type: SELECTION_NOTIFY_EVENT,
+                sequence: 0,
+                time: request.time,
+                requestor: request.requestor,
+                selection: request.selection,
+                target: request.target,
+                property,
+            };
+            self.conn
+                .send_event(false, request.requestor, EventMask::NO_EVENT, event)
+                .unwrap();
+            self.conn.flush().unwrap();
+        }
+    }
+
+    /// Take `CLIPBOARD` and serve it with `handle` on a thread of its own,
+    /// until another owner takes it. Returns the requests the owner sees.
+    fn spawn_owner<H>(mut handle: H) -> Arc<Mutex<Vec<Seen>>>
+    where
+        H: FnMut(&Owner, &Event) + Send + 'static,
+    {
+        let (conn, screen) = RustConnection::connect(None).expect("these tests need an X server");
+        let root = conn.setup().roots[screen].clone();
+        let window = conn.generate_id().unwrap();
+        conn.create_window(
+            COPY_DEPTH_FROM_PARENT,
+            window,
+            root.root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            root.root_visual,
+            &CreateWindowAux::new(),
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+        let owner = Owner { conn };
+        let clipboard = owner.atom("CLIPBOARD");
+        owner
+            .conn
+            .set_selection_owner(window, clipboard, CURRENT_TIME)
+            .unwrap();
+        let current = owner.conn.get_selection_owner(clipboard).unwrap();
+        assert_eq!(current.reply().unwrap().owner, window);
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        std::thread::spawn(move || loop {
+            let Ok(event) = owner.conn.wait_for_event() else {
+                return;
+            };
+            match &event {
+                Event::SelectionClear(_) => return,
+                Event::SelectionRequest(request) => log.lock().unwrap().push(Seen {
+                    target: owner.name(request.target),
+                    time: request.time,
+                }),
+                _ => {}
+            }
+            handle(&owner, &event);
+        });
+        seen
+    }
+
+    fn targets(seen: &Mutex<Vec<Seen>>) -> Vec<String> {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.target.clone())
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "needs an X server"]
+    fn falls_back_to_string_when_the_owner_refuses_utf8() {
+        let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = spawn_owner(|owner, event| {
+            let Event::SelectionRequest(request) = event else {
+                return;
+            };
+            if owner.name(request.target) == "STRING" {
+                // "café" in ISO 8859-1.
+                owner.reply(request, "STRING", &[b'c', b'a', b'f', 0xe9]);
+            } else {
+                owner.refuse(request);
+            }
+        });
+
+        let mut reader = X11TextReader::new().unwrap();
+        assert_eq!(reader.read_text().unwrap().as_deref(), Some("café"));
+        assert_eq!(targets(&seen), &TEXT_TARGETS[..4]);
+        // A real server time, not CurrentTime, and the same for every target
+        // of one read.
+        let seen = seen.lock().unwrap();
+        assert_ne!(seen[0].time, CURRENT_TIME);
+        assert!(seen.iter().all(|s| s.time == seen[0].time));
+    }
+
+    #[test]
+    #[ignore = "needs an X server"]
+    fn assembles_an_incremental_transfer() {
+        let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+        const CHUNK: usize = 64 * 1024;
+        // Chunk boundaries fall inside multi-byte characters, which must not
+        // matter: the text is decoded once the transfer is complete.
+        let text = "žluťoučký kůň ".repeat(20_000);
+        let data = text.clone().into_bytes();
+        // The requestor and property of the transfer in progress, and how much
+        // of the data has been sent.
+        let mut transfer: Option<(Window, Atom, usize)> = None;
+        spawn_owner(move |owner, event| match event {
+            Event::SelectionRequest(request) => {
+                if owner.name(request.target) != "UTF8_STRING" {
+                    return owner.refuse(request);
+                }
+                // The requestor deleting each chunk asks for the next one.
+                owner
+                    .conn
+                    .change_window_attributes(
+                        request.requestor,
+                        &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+                    )
+                    .unwrap();
+                owner
+                    .conn
+                    .change_property32(
+                        PropMode::REPLACE,
+                        request.requestor,
+                        request.property,
+                        owner.atom("INCR"),
+                        &[data.len() as u32],
+                    )
+                    .unwrap();
+                owner.notify(request, request.property);
+                transfer = Some((request.requestor, request.property, 0));
+            }
+            Event::PropertyNotify(event) if event.state == Property::DELETE => {
+                let Some((requestor, property, sent)) = transfer.as_mut() else {
+                    return;
+                };
+                if event.window != *requestor || event.atom != *property {
+                    return;
+                }
+                // Ends with an empty chunk once everything is sent.
+                let chunk = &data[*sent..data.len().min(*sent + CHUNK)];
+                owner
+                    .conn
+                    .change_property8(
+                        PropMode::REPLACE,
+                        *requestor,
+                        *property,
+                        owner.atom("UTF8_STRING"),
+                        chunk,
+                    )
+                    .unwrap();
+                owner.conn.flush().unwrap();
+                *sent += chunk.len();
+                if chunk.is_empty() {
+                    transfer = None;
+                }
+            }
+            _ => {}
+        });
+
+        let mut reader = X11TextReader::new().unwrap();
+        assert_eq!(reader.read_text().unwrap(), Some(text));
+    }
+
+    #[test]
+    #[ignore = "needs an X server"]
+    fn a_stalling_owner_gets_a_single_request() {
+        let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = spawn_owner(|_, _| {});
+
+        let mut reader = X11TextReader::new().unwrap();
+        assert!(matches!(reader.read_text(), Err(ReadError::Timeout)));
+        // Asking for the other targets would only queue more requests.
+        assert_eq!(targets(&seen), &TEXT_TARGETS[..1]);
+    }
+
+    #[test]
+    #[ignore = "needs an X server"]
+    fn a_late_reply_to_an_abandoned_read_is_ignored() {
+        let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+        // Holds the first request, and answers it only when the second one
+        // arrives, just before answering that one.
+        let mut held: Option<SelectionRequestEvent> = None;
+        spawn_owner(move |owner, event| {
+            let Event::SelectionRequest(request) = event else {
+                return;
+            };
+            match held.take() {
+                None => held = Some(*request),
+                Some(late) => {
+                    owner.reply(&late, "UTF8_STRING", b"stale");
+                    owner.reply(request, "UTF8_STRING", b"fresh");
+                }
+            }
+        });
+
+        let mut reader = X11TextReader::new().unwrap();
+        assert!(matches!(reader.read_text(), Err(ReadError::Timeout)));
+        assert_eq!(reader.read_text().unwrap().as_deref(), Some("fresh"));
+    }
+}

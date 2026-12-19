@@ -38,6 +38,9 @@ jobs:
       # what gets dlopen'd at *runtime* (libGL, libei, the X11 extension libs).
       # Nothing here runs the GUI, so those aren't required — but flake.nix
       # stays the source of truth if this list ever needs to grow.
+      #
+      # xvfb isn't a build dependency: it provides the X server for the X11
+      # tests below.
       - name: Install native build dependencies
         run: |
           sudo apt-get update
@@ -47,7 +50,8 @@ jobs:
             libayatana-appindicator3-dev \
             libxdo-dev \
             libxkbcommon-dev \
-            libwayland-dev
+            libwayland-dev \
+            xvfb
 
       - uses: Swatinem/rust-cache@v2
 
@@ -56,3 +60,8 @@ jobs:
 
       - name: Test
         run: cargo test
+
+      # The clipboard reader's round trips with a real X server are ignored by
+      # plain `cargo test`, since they need a display.
+      - name: X11 tests
+        run: xvfb-run -a cargo test -- --ignored x11_reader

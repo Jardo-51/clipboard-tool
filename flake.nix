@@ -2,25 +2,16 @@
   description = "clipboard-tool — lightweight cross-platform clipboard history manager";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    rust-overlay = {
-      url = "github:oxalica/rust-overlay";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  outputs = { self, nixpkgs, rust-overlay, flake-utils }:
+  outputs = { self, nixpkgs, flake-utils }:
     flake-utils.lib.eachDefaultSystem (system:
       let
-        pkgs = import nixpkgs {
-          inherit system;
-          overlays = [ rust-overlay.overlays.default ];
-        };
+        pkgs = nixpkgs.legacyPackages.${system};
 
-        rust = pkgs.rust-bin.stable.latest.default.override {
-          extensions = [ "rust-src" "rust-analyzer" "clippy" "rustfmt" ];
-        };
+        rustTools = with pkgs; [ cargo rustc clippy rustfmt rust-analyzer ];
 
         # Native libraries the Linux backends link against and dlopen at runtime.
         # Empty on non-Linux so macOS/other systems still evaluate.
@@ -66,12 +57,7 @@
         # deprecated in recent loaders.
         mesaVulkanICDDir = "${pkgs.mesa}/share/vulkan/icd.d";
 
-        rustPlatform = pkgs.makeRustPlatform {
-          cargo = rust;
-          rustc = rust;
-        };
-
-        clipboard-tool = rustPlatform.buildRustPackage {
+        clipboard-tool = pkgs.rustPlatform.buildRustPackage {
           pname = "clipboard-tool";
           # Read from Cargo.toml so the derivation name can't drift from the
           # crate version, which makes the store path a reliable freshness check.
@@ -119,8 +105,10 @@
         packages.default = clipboard-tool;
 
         devShells.default = pkgs.mkShell ({
-          buildInputs = [ rust ] ++ libs ++ graphicsLibs;
-          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = libs ++ graphicsLibs;
+          nativeBuildInputs = rustTools ++ [ pkgs.pkg-config ];
+          # Lets rust-analyzer find the standard library sources.
+          RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (libs ++ graphicsLibs);
           shellHook = ''
             echo "clipboard-tool dev shell — $(rustc --version)"

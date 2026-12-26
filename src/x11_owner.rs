@@ -11,6 +11,11 @@
 //! X11 has no clipboard storage: the owner has to answer every paste. So the
 //! text is served from a thread of its own, until another program copies
 //! something.
+//!
+//! Quitting the app therefore empties the clipboard if the item is still on it,
+//! unless the desktop keeps a copy of everything that is copied, as GNOME and KDE
+//! do. Handing it over to clipboard managers that rely on being asked to take it
+//! (`SAVE_TARGETS`) isn't implemented.
 
 use std::time::{Duration, Instant};
 

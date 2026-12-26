@@ -267,7 +267,9 @@ running, e.g. from the app grid, opens the popup of the running one.
 - **Clear history (except favorites)** — drops every unstarred entry; starred
   ones stay. To get rid of one of those, unstar it first or delete it from the
   popup.
-- **Quit**
+- **Quit** — an item pasted from the history and still on the clipboard goes
+  away with the app, unless the desktop keeps a copy of the clipboard itself, as
+  GNOME and KDE do
 
 ## Development notes
 

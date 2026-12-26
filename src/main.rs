@@ -398,6 +398,8 @@ struct PopupApp {
     /// Set when the popup opens; cleared once the window manager has been asked
     /// to focus it after it was actually on screen.
     focus_pending: bool,
+    /// An item committed while a modifier was held; pasted once it is released.
+    awaiting_release: Option<Arc<str>>,
     /// Set when the selection moves (or the popup opens); cleared once the
     /// scroll area has followed it. Scrolling to the selection on *every* frame
     /// instead re-centers the list continuously and swallows the mouse wheel,
@@ -414,6 +416,7 @@ impl PopupApp {
             initialized: false,
             focused_once: false,
             focus_pending: false,
+            awaiting_release: None,
             scroll_to_selection: false,
         }
     }
@@ -445,6 +448,7 @@ impl PopupApp {
 
     fn hide_popup(&mut self, ctx: &egui::Context) {
         self.visible = false;
+        self.awaiting_release = None;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
     }
 
@@ -459,7 +463,18 @@ impl PopupApp {
     /// outright. Resolving `self.selected` against the store at this point would
     /// paste the neighbour of the highlighted item, or nothing at all. The
     /// caller resolves it against the snapshot it actually rendered.
+    ///
+    /// While the user still holds a modifier, usually from the hotkey, this only
+    /// notes the item, and `ui` commits it upon release. The target would
+    /// otherwise see e.g. Ctrl+Shift+V, and on Wayland there is no way to release
+    /// a key the user holds. egui doesn't report the Super key on Linux, so that
+    /// one isn't waited for.
     fn commit_selection(&mut self, ctx: &egui::Context, chosen: Option<Arc<str>>) {
+        if chosen.is_some() && ctx.input(|i| i.modifiers.any()) {
+            self.awaiting_release = chosen;
+            return;
+        }
+
         // While the popup still has the focus — see `set_clipboard`.
         let copied = chosen.map(|text| platform::set_clipboard(&text));
         // The target app must regain focus before we paste.
@@ -651,6 +666,15 @@ impl eframe::App for PopupApp {
         if self.focused_once && focused == Some(false) {
             self.hide_popup(&ctx);
             return;
+        }
+
+        // After the focus check: losing the focus resets the modifiers too, and
+        // the paste would go to whatever the user switched to.
+        if !ctx.input(|i| i.modifiers.any()) {
+            if let Some(text) = self.awaiting_release.take() {
+                self.commit_selection(&ctx, Some(text));
+                return;
+            }
         }
 
         // The row whose delete button was pressed this frame, as (index in the

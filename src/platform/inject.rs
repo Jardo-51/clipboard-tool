@@ -14,12 +14,13 @@ const PASTE_MODIFIER: Key = Key::Control;
 /// Modifiers released before the paste is synthesized — every modifier except
 /// [`PASTE_MODIFIER`].
 ///
-/// The user may still be physically holding part of the hotkey when this runs:
-/// the popup hides and pastes after `FOCUS_RETURN_DELAY` (120ms), comfortably
-/// inside a normal keypress. A `Shift` left down turns our `Ctrl+V` into
-/// `Ctrl+Shift+V`, which is a *different* command in GNOME Terminal, Konsole,
-/// VS Code and most browsers — so nothing gets pasted, and the synthesis
-/// reports success because it did exactly what it was told.
+/// The user may still be physically holding part of the hotkey when this runs.
+/// The popup waits for the release of those it can see before it hides, but it
+/// can't see Super on Linux, and another can be pressed in the meantime. A
+/// `Shift` left down turns our `Ctrl+V` into `Ctrl+Shift+V`, which is a
+/// *different* command in GNOME Terminal, Konsole, VS Code and most browsers —
+/// so nothing gets pasted, and the synthesis reports success because it did
+/// exactly what it was told.
 #[cfg(target_os = "macos")]
 const STRAY_MODIFIERS: [Key; 3] = [Key::Shift, Key::Alt, Key::Control];
 #[cfg(not(target_os = "macos"))]

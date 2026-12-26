@@ -233,11 +233,12 @@ persist = true
 
 - Missing fields fall back to defaults; a malformed file logs a warning and uses
   defaults rather than refusing to start.
-- The tray menu and `--help` show whichever hotkey is actually in effect, so a
-  customized `hotkey` is reflected there. If the combination can't be registered
-  (another application already holds it), the tray drops the hint rather than
-  advertising a shortcut that does nothing — open the popup from **Show
-  history** instead, or pick a different `hotkey`.
+- The tray menu and `--help` show the configured `hotkey`. If the combination
+  can't be registered (another application already holds it), the tray drops the
+  hint rather than advertising a shortcut that does nothing — open the popup from
+  **Show history** instead, or pick a different `hotkey`. On Wayland the tray
+  never shows it, because the shortcut set in the desktop counts there (see
+  [Platform support](#platform-support)).
 - History is persisted to `~/.local/share/clipboard-tool/history.json` (Linux),
   written atomically (temp file + rename), flushed every few seconds when it
   changes and on quit. Each entry is stored as `{"text": …, "favorite": …}`; a

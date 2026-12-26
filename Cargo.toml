@@ -5,7 +5,6 @@ edition = "2021"
 description = "Lightweight cross-platform clipboard history manager"
 
 [dependencies]
-arboard = "3.6.1"
 auto-launch = "0.6.0"
 clipboard-master = "4.0.0"
 dirs = "6.0.0"
@@ -26,18 +25,29 @@ serde_json = "1.0.151"
 toml = "1.1.3"
 tray-icon = "0.24.1"
 
-# Linux-only: the GTK tray loop and the Wayland GlobalShortcuts portal hotkey.
+# Clipboard access where the OS stores the contents. Linux has its own reader and
+# owner (src/x11_reader.rs and src/x11_owner.rs, which say why).
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+arboard = "3.6.1"
+
+# Linux-only: the GTK tray loop and the Wayland portals (hotkey, paste).
 # Kept off the Windows/macOS builds to stay lean there.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
-ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "global_shortcuts"] }
+# `screencast` isn't used, but `remote_desktop` doesn't compile without it.
+ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "global_shortcuts", "remote_desktop", "screencast"] }
 tokio = { version = "1.53.1", features = ["rt", "net", "time", "macros"] }
 futures-util = "0.3"
-# Reads the clipboard through one window that outlives every request to it
-# (see src/x11_reader.rs). Already in the tree through arboard.
-x11rb = "0.13.2"
+# Only for its X11 event-loop extension: the popup runs through XWayland on a
+# Wayland session (see `platform::popup_needs_x11`). Has to match eframe's winit.
+winit = { version = "0.30.13", default-features = false, features = ["x11"] }
+# Reads the clipboard through one window that outlives every request to it, and
+# serves the item being pasted (see src/x11_reader.rs and src/x11_owner.rs).
+# `xkb` tells the keyboard layout (see src/platform/portal.rs). Already in the
+# tree through winit.
+x11rb = { version = "0.13.2", features = ["xkb"] }
 # logind's Session.Active, to hold clipboard reads while the session is in the
-# background (see src/session.rs). Already in the tree through ashpd, whose
+# background (see src/session.rs), and the paste portal's connection. Already in the tree through ashpd, whose
 # `tokio` feature this has to match.
 zbus = { version = "5.18.0", default-features = false, features = ["tokio"] }
 

@@ -23,10 +23,10 @@ drops it.
 |---|---|
 | Clipboard watch | `clipboard-master` |
 | Clipboard read | `x11rb` on Linux (one requestor window for the life of the process), `arboard` elsewhere |
-| Clipboard write | `arboard` |
+| Clipboard write | `x11rb` on Linux, `arboard` elsewhere |
 | Popup UI | `egui`/`eframe` (one small native window) |
 | Global hotkey | `global-hotkey` (X11/Windows/macOS) or the XDG GlobalShortcuts portal via `ashpd` (Wayland) |
-| Paste injection | `arboard` (set clipboard) + `enigo` (synthesize Ctrl/Cmd+V) |
+| Paste injection | clipboard write + Ctrl/Cmd+V through `enigo`, or the XDG RemoteDesktop portal via `ashpd` (Wayland) |
 | Autostart | `auto-launch` |
 | Tray | `tray-icon` |
 
@@ -34,24 +34,37 @@ drops it.
 
 | Feature | X11 | Wayland (KDE / GNOME 48+) | Wayland (wlroots: Sway/Hyprland) | Windows | macOS |
 |---|---|---|---|---|---|
-| Global hotkey | ✅ | ✅ portal | ⚠️ use tray "Show history" | ✅ | ✅¹ |
+| Global hotkey | ✅ | ✅ portal⁵ | ⚠️ use tray "Show history" | ✅ | ✅¹ |
 | Clipboard history | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Auto-paste | ✅ | ⚠️ manual Ctrl+V² | ✅ virtual keyboard | ✅ | ✅¹ |
+| Auto-paste | ✅ | ⚠️ needs permission² | ✅ virtual keyboard | ✅ | ✅¹ |
 | Autostart | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Tray icon | ✅³ | ✅³ | ✅³ | ⏳⁴ | ⏳⁴ |
 
 ¹ macOS requires granting **Accessibility** permission (System Settings →
 Privacy & Security → Accessibility) for the hotkey and paste injection.
-² The injection backend is chosen by `enigo` at runtime, not by this app: it is
-built with the `wayland` feature on top of the default `x11rb`, and tries the
-wlroots virtual-keyboard protocol first, then X11/XTEST. GNOME and KDE implement
-neither, and libei — which is what they *do* support — needs enigo's
-`libei_tokio` feature and isn't compiled in, so there the item is placed on the
-clipboard and you press Ctrl+V yourself.
+² GNOME and KDE let an app press keys in other apps only with your permission,
+which is requested through the XDG RemoteDesktop portal. The first paste opens a
+**Remote Desktop** dialog: turn on **Allow Remote Interaction**, leave **Remember
+This Selection** ticked and press **Share**, and you aren't asked again. If you
+cancel, the item is still on the clipboard and you press Ctrl+V yourself. To be
+asked again, delete `~/.local/share/clipboard-tool/paste-permission`. Desktops
+without that portal are served by `enigo`, which uses the wlroots
+virtual-keyboard protocol, or X11/XTEST.
 ³ Linux tray needs a StatusNotifier host. KDE and most desktops have one;
 **GNOME requires the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/)**.
 ⁴ Tray on Windows/macOS needs to share the winit event loop and is not wired yet;
 the app still runs and the hotkey works.
+⁵ On the first start GNOME asks you to confirm the shortcut; press **Add**. From
+then on the desktop's own setting counts and `hotkey` in `config.toml` is
+ignored; change the shortcut in Settings → Apps → Clipboard Tool → Global
+Shortcuts. The desktop only accepts shortcuts from apps it can identify, so the
+app writes a desktop entry to
+`~/.local/share/applications/io.github.jardo_51.ClipboardTool.desktop`.
+
+On a Wayland session the popup runs through **XWayland**, because a regular
+Wayland window can't hide itself, stay above other windows or take the focus.
+Without a reachable XWayland the popup falls back to a Wayland window with
+those limitations.
 
 ## Build & run
 
@@ -139,6 +152,13 @@ once at login. The `CLIPBOARD_TOOL_EXE="$0"` line matters: without it
 entry, and *that* starts with no environment and fails as above (see
 [Autostart](#autostart)).
 
+The same goes for the app's icon in the desktop's app grid. On Wayland each start
+points the entry behind it (`~/.local/share/applications/*.desktop`) at the
+executable that is running, or at `CLIPBOARD_TOOL_EXE` if set. So after running a
+build straight from the dev shell, even with `cargo run`, the icon launches that
+bare binary, which fails without a message unless the app is already running.
+Starting the installed copy or the launcher script once fixes the entry.
+
 A binary built entirely outside nix, against your own system libraries, runs directly
 (doesn't need the Nix shell or launcher script).
 
@@ -198,8 +218,9 @@ Windows, and a LaunchAgent on macOS. You can also toggle it from the tray menu.
 
 Packagers: if your package puts a launcher script at the user-facing path (as
 the Nix package here does via `wrapProgram`), set `CLIPBOARD_TOOL_EXE` to that
-path. Autostart uses it in preference to `current_exe()`, which would otherwise
-resolve past the wrapper to the inner binary and start without its environment.
+path. Autostart and the app grid entry use it in preference to `current_exe()`,
+which would otherwise resolve past the wrapper to the inner binary and start
+without its environment.
 
 ## Configuration
 
@@ -220,11 +241,12 @@ persist = true
 
 - Missing fields fall back to defaults; a malformed file logs a warning and uses
   defaults rather than refusing to start.
-- The tray menu and `--help` show whichever hotkey is actually in effect, so a
-  customized `hotkey` is reflected there. If the combination can't be registered
-  (another application already holds it), the tray drops the hint rather than
-  advertising a shortcut that does nothing — open the popup from **Show
-  history** instead, or pick a different `hotkey`.
+- The tray menu and `--help` show the configured `hotkey`. If the combination
+  can't be registered (another application already holds it), the tray drops the
+  hint rather than advertising a shortcut that does nothing — open the popup from
+  **Show history** instead, or pick a different `hotkey`. On Wayland the tray
+  never shows it, because the shortcut set in the desktop counts there (see
+  [Platform support](#platform-support)).
 - History is persisted to `~/.local/share/clipboard-tool/history.json` (Linux),
   written atomically (temp file + rename), flushed every few seconds when it
   changes and on quit. Each entry is stored as `{"text": …, "favorite": …}`; a
@@ -242,6 +264,11 @@ persist = true
   pasted back later as if it were the real thing — and the clipboard itself is
   untouched, so Ctrl+V still pastes it in full.
 
+## Launching it again
+
+On Linux only one instance runs per user. Launching the app while it is already
+running, e.g. from the app grid, opens the popup of the running one.
+
 ## Tray menu
 
 - **Show history** — open the popup (same as the hotkey)
@@ -249,7 +276,9 @@ persist = true
 - **Clear history (except favorites)** — drops every unstarred entry; starred
   ones stay. To get rid of one of those, unstar it first or delete it from the
   popup.
-- **Quit**
+- **Quit** — an item pasted from the history and still on the clipboard goes
+  away with the app, unless the desktop keeps a copy of the clipboard itself, as
+  GNOME and KDE do
 
 ## Development notes
 
@@ -260,15 +289,19 @@ src/
   main.rs        # daemon wiring, session detection, CLI, event loop, egui popup
   watcher.rs     # clipboard watcher; holds reads while the session is inactive
   x11_reader.rs  # X11 clipboard text reader with a persistent requestor window
+  x11_owner.rs   # puts the pasted item on the X11 clipboard and serves it
   session.rs     # logind: is this login session the active one? (Linux)
   history.rs     # capped, de-duplicating ring buffer with pinned favorites
   config.rs      # config.toml load/defaults, hotkey parsing
   persist.rs     # JSON history load/save (atomic)
   platform/
     mod.rs       # session detection + backend selection
-    inject.rs    # enigo-based paste injection
+    inject.rs    # paste injection (portal or enigo)
+    portal.rs    # Ctrl+V through the RemoteDesktop portal (Linux/Wayland)
   tray.rs        # GTK-thread tray (Linux)
   wayland.rs     # GlobalShortcuts portal hotkey (Linux/Wayland)
+  desktop_entry.rs # .desktop file that identifies the app to the portal (Linux)
+  instance.rs    # single instance; a second launch opens the popup (Linux)
   autostart.rs   # auto-launch wrapper + CLI
 ```
 

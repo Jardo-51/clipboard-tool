@@ -579,9 +579,17 @@ mod tests {
     }
 }
 
+/// The tests that need an X server share one display, and with it the one
+/// `CLIPBOARD`, so they take turns.
+#[cfg(test)]
+pub(crate) fn lock_test_display() -> std::sync::MutexGuard<'static, ()> {
+    static DISPLAY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    DISPLAY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Round trips against a real X server, with a hand-rolled clipboard owner in
 /// the same process. They need a display, so plain `cargo test` skips them;
-/// run them with e.g. `xvfb-run -a cargo test -- --ignored x11_reader`.
+/// run them with e.g. `xvfb-run -a cargo test -- --ignored x11_`.
 #[cfg(test)]
 mod x_server_tests {
     use std::sync::{Arc, Mutex};
@@ -591,10 +599,6 @@ mod x_server_tests {
     };
 
     use super::*;
-
-    /// The tests share one display, and with it the one `CLIPBOARD`, so they
-    /// take turns.
-    static DISPLAY: Mutex<()> = Mutex::new(());
 
     /// What the owner saw of one request.
     #[derive(Debug, Clone)]
@@ -723,7 +727,7 @@ mod x_server_tests {
     #[test]
     #[ignore = "needs an X server"]
     fn falls_back_to_string_when_the_owner_refuses_utf8() {
-        let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+        let _display = lock_test_display();
         let seen = spawn_owner(|owner, event| {
             let Event::SelectionRequest(request) = event else {
                 return;
@@ -749,7 +753,7 @@ mod x_server_tests {
     #[test]
     #[ignore = "needs an X server"]
     fn assembles_an_incremental_transfer() {
-        let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+        let _display = lock_test_display();
         const CHUNK: usize = 64 * 1024;
         // Chunk boundaries fall inside multi-byte characters, which must not
         // matter: the text is decoded once the transfer is complete.
@@ -819,7 +823,7 @@ mod x_server_tests {
     #[test]
     #[ignore = "needs an X server"]
     fn a_stalling_owner_gets_a_single_request() {
-        let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+        let _display = lock_test_display();
         let seen = spawn_owner(|_, _| {});
 
         let mut reader = X11TextReader::new().unwrap();
@@ -831,7 +835,7 @@ mod x_server_tests {
     #[test]
     #[ignore = "needs an X server"]
     fn a_late_reply_to_an_abandoned_read_is_ignored() {
-        let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+        let _display = lock_test_display();
         // Holds the first request, and answers it only when the second one
         // arrives, a while before answering that one.
         let mut held: Option<SelectionRequestEvent> = None;

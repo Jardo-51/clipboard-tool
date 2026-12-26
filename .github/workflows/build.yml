@@ -61,7 +61,7 @@ jobs:
       - name: Test
         run: cargo test
 
-      # The clipboard reader's round trips with a real X server are ignored by
-      # plain `cargo test`, since they need a display.
+      # The clipboard reader's and owner's round trips with a real X server are
+      # ignored by plain `cargo test`, since they need a display.
       - name: X11 tests
-        run: xvfb-run -a cargo test -- --ignored x11_reader
+        run: xvfb-run -a cargo test -- --ignored x11_

@@ -13,7 +13,7 @@ const APP_NAME: &str = "clipboard-tool";
 /// into the autostart entry. See [`exe_path`].
 const EXE_OVERRIDE_VAR: &str = "CLIPBOARD_TOOL_EXE";
 
-/// The path autostart should launch.
+/// The path autostart (and the desktop entry on Linux) should launch.
 ///
 /// Normally that is `current_exe()`, but it can't be used unconditionally:
 /// wrapper-based packaging puts a launcher script at the user-facing path and
@@ -27,7 +27,7 @@ const EXE_OVERRIDE_VAR: &str = "CLIPBOARD_TOOL_EXE";
 ///
 /// So prefer `CLIPBOARD_TOOL_EXE` when the packaging sets it and it still
 /// points at something that exists; otherwise fall back to `current_exe()`.
-fn exe_path() -> Result<PathBuf, String> {
+pub(crate) fn exe_path() -> Result<PathBuf, String> {
     if let Some(override_path) = std::env::var_os(EXE_OVERRIDE_VAR) {
         let path = PathBuf::from(override_path);
         if path.is_file() {

@@ -1,5 +1,5 @@
-//! Input-injection backend: place text on the clipboard and synthesize a
-//! paste (Ctrl+V, or Cmd+V on macOS) into whatever window currently has focus.
+//! Pasting in two steps: place text on the clipboard, then synthesize a paste
+//! (Ctrl+V, or Cmd+V on macOS) into whatever window currently has focus.
 
 use std::time::Duration;
 
@@ -14,74 +14,103 @@ const PASTE_MODIFIER: Key = Key::Control;
 /// Modifiers released before the paste is synthesized — every modifier except
 /// [`PASTE_MODIFIER`].
 ///
-/// The user may still be physically holding part of the hotkey when this runs:
-/// the popup hides and pastes after `FOCUS_RETURN_DELAY` (120ms), comfortably
-/// inside a normal keypress. A `Shift` left down turns our `Ctrl+V` into
-/// `Ctrl+Shift+V`, which is a *different* command in GNOME Terminal, Konsole,
-/// VS Code and most browsers — so nothing gets pasted, and the synthesis
-/// reports success because it did exactly what it was told.
+/// The user may still be physically holding part of the hotkey when this runs.
+/// The popup waits for the release of those it can see before it hides, but it
+/// can't see Super on Linux, and another can be pressed in the meantime. A
+/// `Shift` left down turns our `Ctrl+V` into `Ctrl+Shift+V`, which is a
+/// *different* command in GNOME Terminal, Konsole, VS Code and most browsers —
+/// so nothing gets pasted, and the synthesis reports success because it did
+/// exactly what it was told.
 #[cfg(target_os = "macos")]
 const STRAY_MODIFIERS: [Key; 3] = [Key::Shift, Key::Alt, Key::Control];
 #[cfg(not(target_os = "macos"))]
 const STRAY_MODIFIERS: [Key; 3] = [Key::Shift, Key::Alt, Key::Meta];
 
-/// How long to keep owning the X11 selection after issuing the keystroke, so
-/// the target window can read the pasted data before we relinquish ownership.
-const SELECTION_GRACE: Duration = Duration::from_millis(150);
+/// How long to keep the input backend open after issuing the keystroke, so it
+/// isn't torn down before the keystroke has been delivered.
+const INPUT_GRACE: Duration = Duration::from_millis(150);
 
 pub trait InputInjector: Send + Sync {
-    /// Put `text` on the clipboard and paste it into the focused window.
+    /// Press the paste shortcut in the focused window.
     ///
-    /// The clipboard is always set first, so even if key synthesis fails
-    /// (e.g. a restricted Wayland compositor) the value is available for the
-    /// user to paste manually — the caller surfaces that as a hint.
-    fn paste(&self, text: &str) -> Result<(), String>;
+    /// The item is on the clipboard by then (see [`set_clipboard`]), so even if
+    /// this fails (e.g. a restricted Wayland compositor) the user can paste it
+    /// manually — the caller surfaces that as a hint.
+    fn press_paste(&self) -> Result<(), String>;
 }
 
-/// Cross-platform backend using `arboard` (clipboard) + `enigo` (keystrokes).
-///
-/// `enigo` picks its own transport when [`Enigo::new`] runs, so there is no
-/// session branching to do here: we build it with the `wayland` feature on top
-/// of the default `x11rb`, and it tries the wlroots virtual-keyboard protocol
-/// first, then X11/XTEST. libei is *not* compiled in (that would need enigo's
-/// `libei_tokio` feature), which is why GNOME and KDE — which implement neither
-/// `zwp_virtual_keyboard_manager_v1` nor an XTEST path we can rely on — fall
-/// back to the user pressing Ctrl+V themselves.
+/// Backend for Wayland sessions: the RemoteDesktop portal where the desktop has
+/// one (GNOME, KDE), which asks the user for permission once, and otherwise
+/// `enigo` (wlroots compositors have a virtual-keyboard protocol instead).
+#[cfg(target_os = "linux")]
+pub struct PortalInjector;
+
+#[cfg(target_os = "linux")]
+impl InputInjector for PortalInjector {
+    fn press_paste(&self) -> Result<(), String> {
+        use super::portal::{press_paste, PortalError};
+
+        match press_paste() {
+            Ok(()) => Ok(()),
+            Err(PortalError::Failed(e)) => Err(e),
+            Err(PortalError::Unavailable(e)) => press_paste_with_enigo()
+                .map_err(|enigo| format!("{enigo}; no RemoteDesktop portal either: {e}")),
+        }
+    }
+}
+
+/// Backend for everything else, using `enigo` for the keystrokes.
 pub struct EnigoInjector;
 
 impl InputInjector for EnigoInjector {
-    fn paste(&self, text: &str) -> Result<(), String> {
-        // 1. Set the clipboard. Keep the handle alive until after the keystroke
-        //    so X11 selection ownership is served during the paste.
-        let mut clipboard =
-            arboard::Clipboard::new().map_err(|e| format!("clipboard unavailable: {e}"))?;
-        clipboard
-            .set_text(text.to_owned())
-            .map_err(|e| format!("failed to set clipboard: {e}"))?;
-
-        // 2. Synthesize the paste shortcut into the focused window.
-        let mut enigo = Enigo::new(&Settings::default())
-            .map_err(|e| format!("input backend unavailable: {e}"))?;
-
-        // Drop any modifier the user is still holding from the hotkey, so the
-        // target sees exactly the paste shortcut. Releasing a modifier that
-        // isn't down is a no-op.
-        for modifier in STRAY_MODIFIERS {
-            let _ = enigo.key(modifier, Direction::Release);
-        }
-
-        enigo
-            .key(PASTE_MODIFIER, Direction::Press)
-            .map_err(|e| e.to_string())?;
-        let v = enigo.key(Key::Unicode('v'), Direction::Click);
-        // Always release the modifier, even if the 'v' click failed, so we
-        // never leave Ctrl/Cmd stuck down.
-        let _ = enigo.key(PASTE_MODIFIER, Direction::Release);
-        v.map_err(|e| e.to_string())?;
-
-        // 3. Hold clipboard ownership briefly so the target can read it (X11).
-        std::thread::sleep(SELECTION_GRACE);
-        drop(clipboard);
-        Ok(())
+    fn press_paste(&self) -> Result<(), String> {
+        press_paste_with_enigo()
     }
+}
+
+/// `enigo` picks its own transport: built with the `wayland` feature on top of
+/// the default `x11rb`, it tries the wlroots virtual-keyboard protocol first,
+/// then X11/XTEST.
+fn press_paste_with_enigo() -> Result<(), String> {
+    let mut enigo =
+        Enigo::new(&Settings::default()).map_err(|e| format!("input backend unavailable: {e}"))?;
+
+    // Drop any modifier the user is still holding from the hotkey, so the
+    // target sees exactly the paste shortcut. Releasing a modifier that
+    // isn't down is a no-op.
+    for modifier in STRAY_MODIFIERS {
+        let _ = enigo.key(modifier, Direction::Release);
+    }
+
+    enigo
+        .key(PASTE_MODIFIER, Direction::Press)
+        .map_err(|e| e.to_string())?;
+    let v = enigo.key(Key::Unicode('v'), Direction::Click);
+    // Always release the modifier, even if the 'v' click failed, so we
+    // never leave Ctrl/Cmd stuck down.
+    let _ = enigo.key(PASTE_MODIFIER, Direction::Release);
+    v.map_err(|e| e.to_string())?;
+
+    // Don't close the input backend right behind the keystroke.
+    std::thread::sleep(INPUT_GRACE);
+    Ok(())
+}
+
+/// Put `text` on the clipboard: through [`crate::x11_owner`] on Linux, `arboard`
+/// elsewhere.
+///
+/// Call this while the popup still has the focus: KWin ignores a clipboard taken
+/// by an X11 program unless an X11 window is active (5.27, and still 6.0.0), and
+/// Ctrl+V in a Wayland window then pastes what was there before.
+#[cfg(target_os = "linux")]
+pub fn set_clipboard(text: &str) -> Result<(), String> {
+    crate::x11_owner::set_text(text).map_err(|e| format!("failed to set clipboard: {e}"))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn set_clipboard(text: &str) -> Result<(), String> {
+    arboard::Clipboard::new()
+        .map_err(|e| format!("clipboard unavailable: {e}"))?
+        .set_text(text.to_owned())
+        .map_err(|e| format!("failed to set clipboard: {e}"))
 }

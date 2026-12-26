@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - Unreleased
+
+### Added
+
+- On Linux, launching the app while it is already running opens the popup instead of starting a second instance.
+
+### Changed
+
+- On Wayland, the tray menu no longer shows the hotkey from `config.toml`, since the desktop's own setting counts there.
+
+### Fixed
+
+- On Wayland, the popup no longer stays on the desktop as a black rectangle while it should be hidden, and it
+  opens above the other windows with the keyboard focus. It now runs through XWayland there.
+- On GNOME with Wayland, the global hotkey works again instead of being refused with "An app id is required".
+  GNOME asks to confirm the shortcut on the first start; it can be changed on the app's page in Settings.
+- On Wayland, items picked in the popup can be pasted into Chromium-based browsers, which got an empty text before.
+- On GNOME and KDE with Wayland, the permission to paste into other apps is requested once and remembered, instead of
+  being requested again after every longer pause.
+- On Wayland, a `hotkey` with `super` is no longer rejected by the desktop.
+- With several monitors, the popup is centered on one of them instead of relative to the corner of the whole desktop.
+- On X11, the popup gets the keyboard focus also with window managers that don't focus new windows by themselves.
+
 ## [0.2.0] - 2026-12-26
 
 ### Changed

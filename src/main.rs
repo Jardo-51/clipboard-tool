@@ -11,7 +11,7 @@
 //!
 //! This module owns the shared state and the wiring between those threads; the
 //! pieces live in [`history`], [`persist`], [`config`], [`watcher`], [`tray`],
-//! [`autostart`], [`wayland`], [`session`] and [`platform`].
+//! [`autostart`], [`desktop_entry`], [`instance`], [`wayland`], [`session`] and [`platform`].
 
 // Hide the console window on Windows in release builds.
 #![cfg_attr(
@@ -21,13 +21,19 @@
 
 mod autostart;
 mod config;
+#[cfg(target_os = "linux")]
+mod desktop_entry;
 mod history;
+#[cfg(target_os = "linux")]
+mod instance;
 mod persist;
 mod platform;
 mod session;
 mod tray;
 mod watcher;
 mod wayland;
+#[cfg(target_os = "linux")]
+mod x11_owner;
 #[cfg(target_os = "linux")]
 mod x11_reader;
 
@@ -75,7 +81,7 @@ struct Shared {
     history: Mutex<HistoryStore>,
     /// Set by the hotkey/tray threads; consumed by the UI to show the popup.
     show_requested: AtomicBool,
-    /// Backend that pastes a chosen item into the focused window.
+    /// Backend that presses the paste shortcut in the focused window.
     injector: Box<dyn platform::InputInjector>,
     /// Set whenever the history changes; drives throttled persistence.
     dirty: AtomicBool,
@@ -84,7 +90,8 @@ struct Shared {
     /// Where the history JSON lives (None if no data dir is available).
     history_path: Option<PathBuf>,
     /// How to spell the active hotkey in the UI, or `None` when there isn't one
-    /// (so the tray doesn't advertise a shortcut that does nothing).
+    /// or it isn't known (so the tray doesn't advertise a shortcut that does
+    /// nothing).
     hotkey_label: Option<String>,
 }
 
@@ -93,6 +100,19 @@ fn main() -> eframe::Result<()> {
     if let Some(code) = run_cli() {
         std::process::exit(code);
     }
+
+    #[cfg(target_os = "linux")]
+    let instance = match instance::claim() {
+        Ok(instance::Claim::First(instance)) => Some(instance),
+        Ok(instance::Claim::AlreadyRunning) => {
+            println!("clipboard-tool is already running; opened its popup.");
+            return Ok(());
+        }
+        Err(e) => {
+            eprintln!("instance: cannot tell whether the app already runs ({e}); starting anyway");
+            None
+        }
+    };
 
     let config = Config::load();
     let history_path = if config.persist {
@@ -121,11 +141,9 @@ fn main() -> eframe::Result<()> {
     };
     let hotkey_id = hotkey_manager.as_ref().map(|(_, id)| *id);
 
-    // Only name a shortcut in the UI if one is actually live. On the portal path
-    // the compositor may hand the user a different binding, so the configured
-    // one is a best-effort answer there.
-    let hotkey_label =
-        (use_portal_hotkey || hotkey_manager.is_some()).then(|| config.hotkey_label());
+    // Only name a shortcut in the UI if it is actually live. On the portal path
+    // the desktop's own setting counts, which can be another one than configured.
+    let hotkey_label = hotkey_manager.is_some().then(|| config.hotkey_label());
 
     let shared = Arc::new(Shared {
         history: Mutex::new(store),
@@ -144,7 +162,8 @@ fn main() -> eframe::Result<()> {
     spawn_persistence(shared.clone());
 
     // --- egui popup ------------------------------------------------------
-    let native_options = eframe::NativeOptions {
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([POPUP_WIDTH, POPUP_HEIGHT])
             .with_min_inner_size([POPUP_WIDTH, POPUP_HEIGHT])
@@ -154,6 +173,13 @@ fn main() -> eframe::Result<()> {
             .with_visible(false),
         ..Default::default()
     };
+    #[cfg(target_os = "linux")]
+    if platform::popup_needs_x11() {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        native_options.event_loop_builder = Some(Box::new(|builder| {
+            builder.with_x11();
+        }));
+    }
 
     // Kept for a best-effort flush if the event loop ever returns; the closure
     // takes ownership of `shared`.
@@ -174,6 +200,12 @@ fn main() -> eframe::Result<()> {
                     .store(true, Ordering::SeqCst);
                 ctx_for_hotkeys.request_repaint();
             };
+
+            // Launching the app again asks for the popup just like the hotkey.
+            #[cfg(target_os = "linux")]
+            if let Some(instance) = instance {
+                instance.spawn_listener(on_hotkey.clone());
+            }
 
             if use_portal_hotkey {
                 wayland::spawn_portal_hotkey(portal_trigger, on_hotkey);
@@ -332,10 +364,15 @@ fn run_cli() -> Option<i32> {
         "--help" | "-h" => {
             // Read-only load: printing help shouldn't create a config file.
             let hotkey = Config::load_without_creating().hotkey_label();
+            let note = if platform::detect_session() == platform::SessionType::Wayland {
+                "\n(unless you set another shortcut in the desktop's settings)"
+            } else {
+                ""
+            };
             println!(
                 "clipboard-tool — clipboard history manager\n\n\
                  Run with no arguments to start the background daemon and tray.\n\
-                 Press {hotkey} to open the history popup.\n\n\
+                 Press {hotkey} to open the history popup{note}.\n\n\
                  Commands:\n  \
                  --enable-autostart    Start automatically on login\n  \
                  --disable-autostart   Stop starting on login\n  \
@@ -362,6 +399,11 @@ struct PopupApp {
     /// window manager has granted focus, so the popup doesn't hide itself on
     /// the very frame it appears (before focus lands).
     focused_once: bool,
+    /// Set when the popup opens; cleared once the window manager has been asked
+    /// to focus it after it was actually on screen.
+    focus_pending: bool,
+    /// An item committed while a modifier was held; pasted once it is released.
+    awaiting_release: Option<Arc<str>>,
     /// Set when the selection moves (or the popup opens); cleared once the
     /// scroll area has followed it. Scrolling to the selection on *every* frame
     /// instead re-centers the list continuously and swallows the mouse wheel,
@@ -377,11 +419,13 @@ impl PopupApp {
             visible: false,
             initialized: false,
             focused_once: false,
+            focus_pending: false,
+            awaiting_release: None,
             scroll_to_selection: false,
         }
     }
 
-    fn show_popup(&mut self, ctx: &egui::Context) {
+    fn show_popup(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         self.visible = true;
         // Start on the top of the unstarred block (usually the latest copy)
         // rather than on the favorites pinned above it; with nothing unstarred,
@@ -394,19 +438,26 @@ impl PopupApp {
             .and_then(|h| h.newest_unstarred())
             .unwrap_or(0);
         self.focused_once = false;
+        self.focus_pending = true;
         self.scroll_to_selection = true;
-        center_on_screen(ctx);
+        center_on_screen(ctx, frame);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        // X11 window managers drop the always-on-top state of a window when it
+        // is hidden, so the one set at startup is gone by the time it is shown.
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::AlwaysOnTop,
+        ));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
     fn hide_popup(&mut self, ctx: &egui::Context) {
         self.visible = false;
+        self.awaiting_release = None;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
     }
 
-    /// Commit `chosen`: hide the popup so focus returns to the previously active
-    /// window, then (off the UI thread) place the item on the clipboard and
+    /// Commit `chosen`: place it on the clipboard, hide the popup so focus
+    /// returns to the previously active window, then (off the UI thread)
     /// synthesize a paste into that window.
     ///
     /// The item is passed in rather than looked up by index here, because the
@@ -416,21 +467,38 @@ impl PopupApp {
     /// outright. Resolving `self.selected` against the store at this point would
     /// paste the neighbour of the highlighted item, or nothing at all. The
     /// caller resolves it against the snapshot it actually rendered.
+    ///
+    /// While the user still holds a modifier, usually from the hotkey, this only
+    /// notes the item, and `ui` commits it upon release. The target would
+    /// otherwise see e.g. Ctrl+Shift+V, and on Wayland there is no way to release
+    /// a key the user holds. egui doesn't report the Super key on Linux, so that
+    /// one isn't waited for.
     fn commit_selection(&mut self, ctx: &egui::Context, chosen: Option<Arc<str>>) {
-        // Hide first — the target app must regain focus before we paste.
+        if chosen.is_some() && ctx.input(|i| i.modifiers.any()) {
+            self.awaiting_release = chosen;
+            return;
+        }
+
+        // While the popup still has the focus — see `set_clipboard`.
+        let copied = chosen.map(|text| platform::set_clipboard(&text));
+        // The target app must regain focus before we paste.
         self.hide_popup(ctx);
 
-        if let Some(text) = chosen {
-            let shared = self.shared.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(FOCUS_RETURN_DELAY);
-                if let Err(e) = shared.injector.paste(&text) {
-                    eprintln!(
-                        "auto-paste failed ({e}); the item is on the clipboard — press \
-                         Ctrl+V to paste it manually."
-                    );
-                }
-            });
+        match copied {
+            Some(Ok(())) => {
+                let shared = self.shared.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(FOCUS_RETURN_DELAY);
+                    if let Err(e) = shared.injector.press_paste() {
+                        eprintln!(
+                            "auto-paste failed ({e}); the item is on the clipboard — press \
+                             Ctrl+V to paste it manually."
+                        );
+                    }
+                });
+            }
+            Some(Err(e)) => eprintln!("paste: {e}"),
+            None => {}
         }
     }
 
@@ -515,7 +583,7 @@ impl eframe::App for PopupApp {
     /// which eframe only calls for a visible viewport). The show-on-hotkey
     /// trigger must live here: it sends `Visible(true)`, and only on the next
     /// frame — once the viewport is visible — does `ui` start being called.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // Some window managers ignore `ViewportBuilder::with_visible(false)` and
         // map the window anyway, leaving a blank popup on screen at startup.
         // Enforce the hidden state once, up front.
@@ -527,15 +595,24 @@ impl eframe::App for PopupApp {
         }
 
         if self.shared.show_requested.swap(false, Ordering::SeqCst) {
-            self.show_popup(ctx);
+            self.show_popup(ctx, frame);
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
         if !self.visible {
             return;
+        }
+
+        // On X11 winit ignores the `Focus` sent along with `Visible(true)`: it
+        // wants the X server to have reported the window as visible first. Most
+        // window managers focus a new window on their own; ask those that don't.
+        let on_screen = frame.winit_window().and_then(|w| w.is_visible());
+        if self.focus_pending && on_screen != Some(false) {
+            self.focus_pending = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
 
         // Snapshot the history once per frame so the lock isn't held while we
@@ -593,6 +670,15 @@ impl eframe::App for PopupApp {
         if self.focused_once && focused == Some(false) {
             self.hide_popup(&ctx);
             return;
+        }
+
+        // After the focus check: losing the focus resets the modifiers too, and
+        // the paste would go to whatever the user switched to.
+        if !ctx.input(|i| i.modifiers.any()) {
+            if let Some(text) = self.awaiting_release.take() {
+                self.commit_selection(&ctx, Some(text));
+                return;
+            }
         }
 
         // The row whose delete button was pressed this frame, as (index in the
@@ -848,16 +934,34 @@ fn one_line_preview(s: &str) -> String {
     out
 }
 
-/// Position the popup in the middle of the primary monitor.
-fn center_on_screen(ctx: &egui::Context) {
-    let monitor = ctx.input(|i| i.viewport().monitor_size);
-    if let Some(size) = monitor {
-        let pos = egui::pos2(
-            ((size.x - POPUP_WIDTH) / 2.0).max(0.0),
-            ((size.y - POPUP_HEIGHT) / 2.0).max(0.0),
-        );
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
-    }
+/// Position the popup in the middle of the monitor it was last on.
+///
+/// The monitor comes from winit, because egui's `monitor_size` doesn't say where
+/// in the desktop the monitor is, and window positions count from the desktop's
+/// corner.
+fn center_on_screen(ctx: &egui::Context, frame: &eframe::Frame) {
+    let Some(window) = frame.winit_window() else {
+        return;
+    };
+    // On X11 `current_monitor` dates from when the window last moved, and the
+    // monitor may have been rearranged or unplugged since.
+    let current = window.current_monitor();
+    let monitors: Vec<_> = window.available_monitors().collect();
+    let Some(monitor) = monitors
+        .iter()
+        .find(|m| Some(*m) == current.as_ref())
+        .or(monitors.first())
+    else {
+        return;
+    };
+    let scale = ctx.pixels_per_point();
+    let origin = monitor.position().to_logical::<f32>(scale.into());
+    let size = monitor.size().to_logical::<f32>(scale.into());
+    let pos = egui::pos2(
+        origin.x + ((size.width - POPUP_WIDTH) / 2.0).max(0.0),
+        origin.y + ((size.height - POPUP_HEIGHT) / 2.0).max(0.0),
+    );
+    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
 }
 
 #[cfg(test)]

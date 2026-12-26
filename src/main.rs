@@ -395,6 +395,9 @@ struct PopupApp {
     /// window manager has granted focus, so the popup doesn't hide itself on
     /// the very frame it appears (before focus lands).
     focused_once: bool,
+    /// Set when the popup opens; cleared once the window manager has been asked
+    /// to focus it after it was actually on screen.
+    focus_pending: bool,
     /// Set when the selection moves (or the popup opens); cleared once the
     /// scroll area has followed it. Scrolling to the selection on *every* frame
     /// instead re-centers the list continuously and swallows the mouse wheel,
@@ -410,6 +413,7 @@ impl PopupApp {
             visible: false,
             initialized: false,
             focused_once: false,
+            focus_pending: false,
             scroll_to_selection: false,
         }
     }
@@ -427,6 +431,7 @@ impl PopupApp {
             .and_then(|h| h.newest_unstarred())
             .unwrap_or(0);
         self.focused_once = false;
+        self.focus_pending = true;
         self.scroll_to_selection = true;
         center_on_screen(ctx);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -575,11 +580,20 @@ impl eframe::App for PopupApp {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
         if !self.visible {
             return;
+        }
+
+        // On X11 winit ignores the `Focus` sent along with `Visible(true)`: it
+        // wants the X server to have reported the window as visible first. Most
+        // window managers focus a new window on their own; ask those that don't.
+        let on_screen = frame.winit_window().and_then(|w| w.is_visible());
+        if self.focus_pending && on_screen != Some(false) {
+            self.focus_pending = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
 
         // Snapshot the history once per frame so the lock isn't held while we

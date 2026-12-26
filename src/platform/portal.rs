@@ -18,9 +18,12 @@ use ashpd::desktop::PersistMode;
 use ashpd::enumflags2::BitFlags;
 
 /// XKB keysyms of the paste shortcut. Keysyms rather than key codes, so it is
-/// Ctrl+V whatever key the layout has the V on.
+/// Ctrl+V whatever key the layout has the V on, provided it has one. See
+/// [`layout_has_v`] for those that don't.
 const CONTROL_L: i32 = 0xffe3;
 const LOWERCASE_V: i32 = 0x76;
+/// The evdev code of the key with the V on a US keyboard.
+const KEY_V: i32 = 47;
 
 /// A session that takes longer than this to start had a dialog in the way.
 const DIALOG_THRESHOLD: Duration = Duration::from_secs(1);
@@ -119,22 +122,74 @@ async fn run() -> Result<(), PortalError> {
         tokio::time::sleep(DIALOG_FOCUS_DELAY).await;
     }
 
-    let mut result = Ok(());
-    for (key, state) in [
-        (CONTROL_L, KeyState::Pressed),
-        (LOWERCASE_V, KeyState::Pressed),
-        (LOWERCASE_V, KeyState::Released),
-        (CONTROL_L, KeyState::Released),
-    ] {
+    // If this can't be told, assume the common case.
+    let by_keysym = layout_has_v().unwrap_or(true);
+    let ctrl =
+        |state| portal.notify_keyboard_keysym(&session, CONTROL_L, state, Default::default());
+    let mut result = ctrl(KeyState::Pressed).await;
+    for state in [KeyState::Pressed, KeyState::Released] {
+        let sent = if by_keysym {
+            portal
+                .notify_keyboard_keysym(&session, LOWERCASE_V, state, Default::default())
+                .await
+        } else {
+            portal
+                .notify_keyboard_keycode(&session, KEY_V, state, Default::default())
+                .await
+        };
         // Carry on after an error, so that Ctrl is never left pressed.
-        let sent = portal
-            .notify_keyboard_keysym(&session, key, state, Default::default())
-            .await;
         result = result.and(sent);
     }
+    result = result.and(ctrl(KeyState::Released).await);
     tokio::time::sleep(INPUT_GRACE).await;
     let _ = session.close().await;
     result.map_err(failed)
+}
+
+/// Whether the active keyboard layout has a V. Non-Latin ones don't, and GNOME
+/// then drops the keysym without reporting an error. The key code works on
+/// those: it is what a real Ctrl+V sends there, and programs expect it.
+///
+/// The X server knows the layout because the popup, an X11 window, has just had
+/// the keyboard focus.
+fn layout_has_v() -> Result<bool, Box<dyn std::error::Error>> {
+    use x11rb::protocol::xkb::{ConnectionExt as _, MapPart, ID};
+
+    let device = ID::USE_CORE_KBD.into();
+    let (conn, _) = x11rb::connect(None)?;
+    conn.xkb_use_extension(1, 0)?.reply()?;
+    let group = usize::from(u8::from(conn.xkb_get_state(device)?.reply()?.group));
+    let map = conn
+        .xkb_get_map(
+            device,
+            MapPart::KEY_SYMS,
+            MapPart::from(0u16),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0u16.into(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        )?
+        .reply()?;
+    let keys = map.map.syms_rtrn.ok_or("no keysyms in the reply")?;
+    Ok(keys.iter().any(|key| {
+        let mut groups = key.syms.chunks(usize::from(key.width).max(1));
+        // A key with fewer groups than there are layouts repeats them.
+        let count = groups.len().max(1);
+        groups
+            .nth(group % count)
+            .is_some_and(|syms| syms.contains(&(LOWERCASE_V as u32)))
+    }))
 }
 
 fn token_path() -> Option<PathBuf> {

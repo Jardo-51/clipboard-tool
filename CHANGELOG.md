@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opens above the other windows with the keyboard focus. It now runs through XWayland there.
 - On GNOME with Wayland, the global hotkey works again instead of being refused with "An app id is required".
   GNOME asks to confirm the shortcut on the first start.
+- On Wayland, items picked in the popup can be pasted into Chromium-based browsers, which got an empty text before.
 
 ## [0.1.0] - 2026-07-29
 

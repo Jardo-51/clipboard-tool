@@ -25,9 +25,9 @@ const STRAY_MODIFIERS: [Key; 3] = [Key::Shift, Key::Alt, Key::Control];
 #[cfg(not(target_os = "macos"))]
 const STRAY_MODIFIERS: [Key; 3] = [Key::Shift, Key::Alt, Key::Meta];
 
-/// How long to keep owning the X11 selection after issuing the keystroke, so
-/// the target window can read the pasted data before we relinquish ownership.
-const SELECTION_GRACE: Duration = Duration::from_millis(150);
+/// How long to keep the input backend open after issuing the keystroke, so it
+/// isn't torn down before the keystroke has been delivered.
+const INPUT_GRACE: Duration = Duration::from_millis(150);
 
 pub trait InputInjector: Send + Sync {
     /// Put `text` on the clipboard and paste it into the focused window.
@@ -38,7 +38,8 @@ pub trait InputInjector: Send + Sync {
     fn paste(&self, text: &str) -> Result<(), String>;
 }
 
-/// Cross-platform backend using `arboard` (clipboard) + `enigo` (keystrokes).
+/// Cross-platform backend: `enigo` for the keystrokes, and for the clipboard
+/// `arboard`, or [`crate::x11_owner`] on Linux.
 ///
 /// `enigo` picks its own transport when [`Enigo::new`] runs, so there is no
 /// session branching to do here: we build it with the `wayland` feature on top
@@ -53,13 +54,8 @@ pub struct EnigoInjector;
 
 impl InputInjector for EnigoInjector {
     fn paste(&self, text: &str) -> Result<(), String> {
-        // 1. Set the clipboard. Keep the handle alive until after the keystroke
-        //    so X11 selection ownership is served during the paste.
-        let mut clipboard =
-            arboard::Clipboard::new().map_err(|e| format!("clipboard unavailable: {e}"))?;
-        clipboard
-            .set_text(text.to_owned())
-            .map_err(|e| format!("failed to set clipboard: {e}"))?;
+        // 1. Set the clipboard.
+        set_clipboard(text)?;
 
         // 2. Synthesize the paste shortcut into the focused window.
         let mut enigo = Enigo::new(&Settings::default())
@@ -81,9 +77,21 @@ impl InputInjector for EnigoInjector {
         let _ = enigo.key(PASTE_MODIFIER, Direction::Release);
         v.map_err(|e| e.to_string())?;
 
-        // 3. Hold clipboard ownership briefly so the target can read it (X11).
-        std::thread::sleep(SELECTION_GRACE);
-        drop(clipboard);
+        // 3. Don't close the input backend right behind the keystroke.
+        std::thread::sleep(INPUT_GRACE);
         Ok(())
     }
+}
+
+#[cfg(target_os = "linux")]
+fn set_clipboard(text: &str) -> Result<(), String> {
+    crate::x11_owner::set_text(text).map_err(|e| format!("failed to set clipboard: {e}"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_clipboard(text: &str) -> Result<(), String> {
+    arboard::Clipboard::new()
+        .map_err(|e| format!("clipboard unavailable: {e}"))?
+        .set_text(text.to_owned())
+        .map_err(|e| format!("failed to set clipboard: {e}"))
 }

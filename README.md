@@ -23,10 +23,10 @@ drops it.
 |---|---|
 | Clipboard watch | `clipboard-master` |
 | Clipboard read | `x11rb` on Linux (one requestor window for the life of the process), `arboard` elsewhere |
-| Clipboard write | `arboard` |
+| Clipboard write | `x11rb` on Linux, `arboard` elsewhere |
 | Popup UI | `egui`/`eframe` (one small native window) |
 | Global hotkey | `global-hotkey` (X11/Windows/macOS) or the XDG GlobalShortcuts portal via `ashpd` (Wayland) |
-| Paste injection | `arboard` (set clipboard) + `enigo` (synthesize Ctrl/Cmd+V) |
+| Paste injection | clipboard write + `enigo` (synthesize Ctrl/Cmd+V) |
 | Autostart | `auto-launch` |
 | Tray | `tray-icon` |
 
@@ -271,6 +271,7 @@ src/
   main.rs        # daemon wiring, session detection, CLI, event loop, egui popup
   watcher.rs     # clipboard watcher; holds reads while the session is inactive
   x11_reader.rs  # X11 clipboard text reader with a persistent requestor window
+  x11_owner.rs   # puts the pasted item on the X11 clipboard and serves it
   session.rs     # logind: is this login session the active one? (Linux)
   history.rs     # capped, de-duplicating ring buffer with pinned favorites
   config.rs      # config.toml load/defaults, hotkey parsing

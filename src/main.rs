@@ -31,6 +31,8 @@ mod tray;
 mod watcher;
 mod wayland;
 #[cfg(target_os = "linux")]
+mod x11_owner;
+#[cfg(target_os = "linux")]
 mod x11_reader;
 
 use std::path::PathBuf;

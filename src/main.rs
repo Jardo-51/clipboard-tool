@@ -418,7 +418,7 @@ impl PopupApp {
         }
     }
 
-    fn show_popup(&mut self, ctx: &egui::Context) {
+    fn show_popup(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         self.visible = true;
         // Start on the top of the unstarred block (usually the latest copy)
         // rather than on the favorites pinned above it; with nothing unstarred,
@@ -433,7 +433,7 @@ impl PopupApp {
         self.focused_once = false;
         self.focus_pending = true;
         self.scroll_to_selection = true;
-        center_on_screen(ctx);
+        center_on_screen(ctx, frame);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         // X11 window managers drop the always-on-top state of a window when it
         // is hidden, so the one set at startup is gone by the time it is shown.
@@ -564,7 +564,7 @@ impl eframe::App for PopupApp {
     /// which eframe only calls for a visible viewport). The show-on-hotkey
     /// trigger must live here: it sends `Visible(true)`, and only on the next
     /// frame — once the viewport is visible — does `ui` start being called.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // Some window managers ignore `ViewportBuilder::with_visible(false)` and
         // map the window anyway, leaving a blank popup on screen at startup.
         // Enforce the hidden state once, up front.
@@ -576,7 +576,7 @@ impl eframe::App for PopupApp {
         }
 
         if self.shared.show_requested.swap(false, Ordering::SeqCst) {
-            self.show_popup(ctx);
+            self.show_popup(ctx, frame);
         }
     }
 
@@ -906,16 +906,34 @@ fn one_line_preview(s: &str) -> String {
     out
 }
 
-/// Position the popup in the middle of the primary monitor.
-fn center_on_screen(ctx: &egui::Context) {
-    let monitor = ctx.input(|i| i.viewport().monitor_size);
-    if let Some(size) = monitor {
-        let pos = egui::pos2(
-            ((size.x - POPUP_WIDTH) / 2.0).max(0.0),
-            ((size.y - POPUP_HEIGHT) / 2.0).max(0.0),
-        );
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
-    }
+/// Position the popup in the middle of the monitor it was last on.
+///
+/// The monitor comes from winit, because egui's `monitor_size` doesn't say where
+/// in the desktop the monitor is, and window positions count from the desktop's
+/// corner.
+fn center_on_screen(ctx: &egui::Context, frame: &eframe::Frame) {
+    let Some(window) = frame.winit_window() else {
+        return;
+    };
+    // On X11 `current_monitor` dates from when the window last moved, and the
+    // monitor may have been rearranged or unplugged since.
+    let current = window.current_monitor();
+    let monitors: Vec<_> = window.available_monitors().collect();
+    let Some(monitor) = monitors
+        .iter()
+        .find(|m| Some(*m) == current.as_ref())
+        .or(monitors.first())
+    else {
+        return;
+    };
+    let scale = ctx.pixels_per_point();
+    let origin = monitor.position().to_logical::<f32>(scale.into());
+    let size = monitor.size().to_logical::<f32>(scale.into());
+    let pos = egui::pos2(
+        origin.x + ((size.width - POPUP_WIDTH) / 2.0).max(0.0),
+        origin.y + ((size.height - POPUP_HEIGHT) / 2.0).max(0.0),
+    );
+    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
 }
 
 #[cfg(test)]

@@ -51,6 +51,12 @@ x11rb = { version = "0.13.2", features = ["xkb"] }
 # `tokio` feature this has to match.
 zbus = { version = "5.18.0", default-features = false, features = ["tokio"] }
 
+[profile.dev]
+# Keeps function names, files and lines in backtraces, but not the variables a
+# debugger would show. Full debug info makes up much of the size of `target/`;
+# CARGO_PROFILE_DEV_DEBUG=full brings it back for a single build.
+debug = "line-tables-only"
+
 [profile.release]
 opt-level = "z"     # optimize for size (resource-efficient goal)
 lto = true

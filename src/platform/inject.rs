@@ -1,5 +1,5 @@
-//! Input-injection backend: place text on the clipboard and synthesize a
-//! paste (Ctrl+V, or Cmd+V on macOS) into whatever window currently has focus.
+//! Pasting in two steps: place text on the clipboard, then synthesize a paste
+//! (Ctrl+V, or Cmd+V on macOS) into whatever window currently has focus.
 
 use std::time::Duration;
 
@@ -30,12 +30,12 @@ const STRAY_MODIFIERS: [Key; 3] = [Key::Shift, Key::Alt, Key::Meta];
 const INPUT_GRACE: Duration = Duration::from_millis(150);
 
 pub trait InputInjector: Send + Sync {
-    /// Put `text` on the clipboard and paste it into the focused window.
+    /// Press the paste shortcut in the focused window.
     ///
-    /// The clipboard is always set first, so even if key synthesis fails
-    /// (e.g. a restricted Wayland compositor) the value is available for the
-    /// user to paste manually — the caller surfaces that as a hint.
-    fn paste(&self, text: &str) -> Result<(), String>;
+    /// The item is on the clipboard by then (see [`set_clipboard`]), so even if
+    /// this fails (e.g. a restricted Wayland compositor) the user can paste it
+    /// manually — the caller surfaces that as a hint.
+    fn press_paste(&self) -> Result<(), String>;
 }
 
 /// Backend for Wayland sessions: the RemoteDesktop portal where the desktop has
@@ -46,10 +46,9 @@ pub struct PortalInjector;
 
 #[cfg(target_os = "linux")]
 impl InputInjector for PortalInjector {
-    fn paste(&self, text: &str) -> Result<(), String> {
+    fn press_paste(&self) -> Result<(), String> {
         use super::portal::{press_paste, PortalError};
 
-        set_clipboard(text)?;
         match press_paste() {
             Ok(()) => Ok(()),
             Err(PortalError::Failed(e)) => Err(e),
@@ -63,8 +62,7 @@ impl InputInjector for PortalInjector {
 pub struct EnigoInjector;
 
 impl InputInjector for EnigoInjector {
-    fn paste(&self, text: &str) -> Result<(), String> {
-        set_clipboard(text)?;
+    fn press_paste(&self) -> Result<(), String> {
         press_paste_with_enigo()
     }
 }
@@ -99,13 +97,17 @@ fn press_paste_with_enigo() -> Result<(), String> {
 
 /// Put `text` on the clipboard: through [`crate::x11_owner`] on Linux, `arboard`
 /// elsewhere.
+///
+/// Call this while the popup still has the focus: KWin ignores a clipboard taken
+/// by an X11 program unless an X11 window is active (5.27, and still 6.0.0), and
+/// Ctrl+V in a Wayland window then pastes what was there before.
 #[cfg(target_os = "linux")]
-fn set_clipboard(text: &str) -> Result<(), String> {
+pub fn set_clipboard(text: &str) -> Result<(), String> {
     crate::x11_owner::set_text(text).map_err(|e| format!("failed to set clipboard: {e}"))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn set_clipboard(text: &str) -> Result<(), String> {
+pub fn set_clipboard(text: &str) -> Result<(), String> {
     arboard::Clipboard::new()
         .map_err(|e| format!("clipboard unavailable: {e}"))?
         .set_text(text.to_owned())

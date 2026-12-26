@@ -10,7 +10,7 @@ mod inject;
 #[cfg(target_os = "linux")]
 mod portal;
 
-pub use inject::InputInjector;
+pub use inject::{set_clipboard, InputInjector};
 
 /// Build the input injector appropriate for the current OS/session.
 ///

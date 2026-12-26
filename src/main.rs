@@ -81,7 +81,7 @@ struct Shared {
     history: Mutex<HistoryStore>,
     /// Set by the hotkey/tray threads; consumed by the UI to show the popup.
     show_requested: AtomicBool,
-    /// Backend that pastes a chosen item into the focused window.
+    /// Backend that presses the paste shortcut in the focused window.
     injector: Box<dyn platform::InputInjector>,
     /// Set whenever the history changes; drives throttled persistence.
     dirty: AtomicBool,
@@ -443,8 +443,8 @@ impl PopupApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
     }
 
-    /// Commit `chosen`: hide the popup so focus returns to the previously active
-    /// window, then (off the UI thread) place the item on the clipboard and
+    /// Commit `chosen`: place it on the clipboard, hide the popup so focus
+    /// returns to the previously active window, then (off the UI thread)
     /// synthesize a paste into that window.
     ///
     /// The item is passed in rather than looked up by index here, because the
@@ -455,20 +455,26 @@ impl PopupApp {
     /// paste the neighbour of the highlighted item, or nothing at all. The
     /// caller resolves it against the snapshot it actually rendered.
     fn commit_selection(&mut self, ctx: &egui::Context, chosen: Option<Arc<str>>) {
-        // Hide first — the target app must regain focus before we paste.
+        // While the popup still has the focus — see `set_clipboard`.
+        let copied = chosen.map(|text| platform::set_clipboard(&text));
+        // The target app must regain focus before we paste.
         self.hide_popup(ctx);
 
-        if let Some(text) = chosen {
-            let shared = self.shared.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(FOCUS_RETURN_DELAY);
-                if let Err(e) = shared.injector.paste(&text) {
-                    eprintln!(
-                        "auto-paste failed ({e}); the item is on the clipboard — press \
-                         Ctrl+V to paste it manually."
-                    );
-                }
-            });
+        match copied {
+            Some(Ok(())) => {
+                let shared = self.shared.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(FOCUS_RETURN_DELAY);
+                    if let Err(e) = shared.injector.press_paste() {
+                        eprintln!(
+                            "auto-paste failed ({e}); the item is on the clipboard — press \
+                             Ctrl+V to paste it manually."
+                        );
+                    }
+                });
+            }
+            Some(Err(e)) => eprintln!("paste: {e}"),
+            None => {}
         }
     }
 

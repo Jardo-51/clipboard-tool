@@ -72,11 +72,17 @@ where
     }
 
     // On first run this may show a portal dialog to confirm the binding.
-    let bound = shortcuts
+    let request = shortcuts
         .bind_shortcuts(&session, &[shortcut], None, Default::default())
-        .await?
-        .response()?;
-    if bound.shortcuts().is_empty() {
+        .await?;
+    let assigned = match request.response() {
+        Ok(bound) => !bound.shortcuts().is_empty(),
+        // Refused. Keep listening: KDE registers the shortcut without a key then,
+        // and the user can assign one in its settings later.
+        Err(ashpd::Error::Response(_)) => false,
+        Err(e) => return Err(e),
+    };
+    if !assigned {
         eprintln!(
             "wayland hotkey: the desktop did not assign a shortcut. Open the popup \
              from the tray icon's \"Show history\" instead."

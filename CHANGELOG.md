@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [#15](https://github.com/Jardo-51/clipboard-tool/issues/15) The popup now opens with the first item below the favorites selected
   (usually the latest copied one, or an item you just unstarred) instead of the first favorite.
+- On Wayland, the tray menu no longer shows the hotkey from `config.toml`, since the desktop's own setting counts there.
 
 ### Fixed
 
@@ -27,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Wayland, items picked in the popup can be pasted into Chromium-based browsers, which got an empty text before.
 - On GNOME and KDE with Wayland, the permission to paste into other apps is requested once and remembered, instead of
   being requested again after every longer pause.
+- On Wayland, a `hotkey` with `super` is no longer rejected by the desktop.
+- With several monitors, the popup is centered on one of them instead of relative to the corner of the whole desktop.
+- On X11, the popup gets the keyboard focus also with window managers that don't focus new windows by themselves.
 
 ## [0.1.0] - 2026-07-29
 

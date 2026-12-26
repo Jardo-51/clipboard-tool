@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - Unreleased
 
 ### Added
 
@@ -13,14 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- [#15](https://github.com/Jardo-51/clipboard-tool/issues/15) The popup now opens with the first item below the favorites selected
-  (usually the latest copied one, or an item you just unstarred) instead of the first favorite.
 - On Wayland, the tray menu no longer shows the hotkey from `config.toml`, since the desktop's own setting counts there.
 
 ### Fixed
 
-- [#12](https://github.com/Jardo-51/clipboard-tool/issues/12) GNOME Shell up to version 46 on Xorg no longer crashes when switching back
-  to a user session in which clipboard-tool runs (with several users logged in at once).
 - On Wayland, the popup no longer stays on the desktop as a black rectangle while it should be hidden, and it
   opens above the other windows with the keyboard focus. It now runs through XWayland there.
 - On GNOME with Wayland, the global hotkey works again instead of being refused with "An app id is required".
@@ -31,6 +27,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Wayland, a `hotkey` with `super` is no longer rejected by the desktop.
 - With several monitors, the popup is centered on one of them instead of relative to the corner of the whole desktop.
 - On X11, the popup gets the keyboard focus also with window managers that don't focus new windows by themselves.
+
+## [0.2.0] - 2026-12-26
+
+### Changed
+
+- [#15](https://github.com/Jardo-51/clipboard-tool/issues/15) The popup now opens with the first item below the favorites selected
+  (usually the latest copied one, or an item you just unstarred) instead of the first favorite.
+
+### Fixed
+
+- [#12](https://github.com/Jardo-51/clipboard-tool/issues/12) GNOME Shell up to version 46 on Xorg no longer crashes when switching back
+  to a user session in which clipboard-tool runs (with several users logged in at once).
 
 ## [0.1.0] - 2026-07-29
 

@@ -63,7 +63,7 @@ app writes a desktop entry to
 
 On a Wayland session the popup runs through **XWayland**, because a regular
 Wayland window can't hide itself, stay above other windows or take the focus.
-Without XWayland (no `DISPLAY`) the popup falls back to a Wayland window with
+Without a reachable XWayland the popup falls back to a Wayland window with
 those limitations.
 
 ## Build & run

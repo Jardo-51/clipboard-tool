@@ -44,10 +44,12 @@ pub enum SessionType {
 /// screen as a black rectangle, and opening it paints it wherever it is in the
 /// stack. XWayland windows can do all of it, so use one whenever an X server is
 /// available. Without one the native Wayland window is still better than none.
+///
+/// Connects to the X server to find out: once told to use X11, winit doesn't fall
+/// back to Wayland, and a set `DISPLAY` can be stale or refuse the connection.
 #[cfg(target_os = "linux")]
 pub fn popup_needs_x11() -> bool {
-    detect_session() == SessionType::Wayland
-        && std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
+    detect_session() == SessionType::Wayland && x11rb::connect(None).is_ok()
 }
 
 pub fn detect_session() -> SessionType {

@@ -44,9 +44,11 @@ pub trait InputInjector: Send + Sync {
 /// session branching to do here: we build it with the `wayland` feature on top
 /// of the default `x11rb`, and it tries the wlroots virtual-keyboard protocol
 /// first, then X11/XTEST. libei is *not* compiled in (that would need enigo's
-/// `libei_tokio` feature), which is why GNOME and KDE — which implement neither
-/// `zwp_virtual_keyboard_manager_v1` nor an XTEST path we can rely on — fall
-/// back to the user pressing Ctrl+V themselves.
+/// `libei_tokio` feature), so GNOME and KDE, which don't implement
+/// `zwp_virtual_keyboard_manager_v1`, get XTEST through XWayland. Recent GNOME
+/// versions ask the user to allow that on the first paste of a login session.
+/// The keystroke is lost without an error if they refuse, and the user is left
+/// to press Ctrl+V themselves.
 pub struct EnigoInjector;
 
 impl InputInjector for EnigoInjector {

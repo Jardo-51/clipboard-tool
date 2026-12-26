@@ -33,6 +33,9 @@ gtk = "0.18"
 ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "global_shortcuts"] }
 tokio = { version = "1.53.1", features = ["rt", "net", "time", "macros"] }
 futures-util = "0.3"
+# Only for its X11 event-loop extension: the popup runs through XWayland on a
+# Wayland session (see `platform::popup_needs_x11`). Has to match eframe's winit.
+winit = { version = "0.30.13", default-features = false, features = ["x11"] }
 # Reads the clipboard through one window that outlives every request to it
 # (see src/x11_reader.rs). Already in the tree through arboard.
 x11rb = "0.13.2"

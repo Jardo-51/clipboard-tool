@@ -30,6 +30,21 @@ pub enum SessionType {
     Other,
 }
 
+/// Whether the popup has to be an X11 window even though the session isn't X11.
+///
+/// The popup hides, reappears centered above the other windows and takes the
+/// focus. A regular Wayland window can do none of that: the protocol has no
+/// request for it, and winit's `set_visible`, `set_window_level`, `focus_window`
+/// and `set_outer_position` do nothing there. The "hidden" popup then stays on
+/// screen as a black rectangle, and opening it paints it wherever it is in the
+/// stack. XWayland windows can do all of it, so use one whenever an X server is
+/// available. Without one the native Wayland window is still better than none.
+#[cfg(target_os = "linux")]
+pub fn popup_needs_x11() -> bool {
+    detect_session() == SessionType::Wayland
+        && std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
+}
+
 pub fn detect_session() -> SessionType {
     // `XDG_SESSION_TYPE` is the primary signal; `WAYLAND_DISPLAY` is a fallback
     // for environments that don't set it.

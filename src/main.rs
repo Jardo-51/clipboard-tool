@@ -11,7 +11,7 @@
 //!
 //! This module owns the shared state and the wiring between those threads; the
 //! pieces live in [`history`], [`persist`], [`config`], [`watcher`], [`tray`],
-//! [`autostart`], [`wayland`], [`session`] and [`platform`].
+//! [`autostart`], [`desktop_entry`], [`wayland`], [`session`] and [`platform`].
 
 // Hide the console window on Windows in release builds.
 #![cfg_attr(
@@ -21,6 +21,8 @@
 
 mod autostart;
 mod config;
+#[cfg(target_os = "linux")]
+mod desktop_entry;
 mod history;
 mod persist;
 mod platform;
@@ -144,7 +146,8 @@ fn main() -> eframe::Result<()> {
     spawn_persistence(shared.clone());
 
     // --- egui popup ------------------------------------------------------
-    let native_options = eframe::NativeOptions {
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([POPUP_WIDTH, POPUP_HEIGHT])
             .with_min_inner_size([POPUP_WIDTH, POPUP_HEIGHT])
@@ -154,6 +157,13 @@ fn main() -> eframe::Result<()> {
             .with_visible(false),
         ..Default::default()
     };
+    #[cfg(target_os = "linux")]
+    if platform::popup_needs_x11() {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        native_options.event_loop_builder = Some(Box::new(|builder| {
+            builder.with_x11();
+        }));
+    }
 
     // Kept for a best-effort flush if the event loop ever returns; the closure
     // takes ownership of `shared`.
@@ -397,6 +407,11 @@ impl PopupApp {
         self.scroll_to_selection = true;
         center_on_screen(ctx);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        // X11 window managers drop the always-on-top state of a window when it
+        // is hidden, so the one set at startup is gone by the time it is shown.
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::AlwaysOnTop,
+        ));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 

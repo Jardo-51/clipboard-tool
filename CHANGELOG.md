@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [#12](https://github.com/Jardo-51/clipboard-tool/issues/12) GNOME Shell up to version 46 on Xorg no longer crashes when switching back
   to a user session in which clipboard-tool runs (with several users logged in at once).
+- On Wayland, the popup no longer stays on the desktop as a black rectangle while it should be hidden, and it
+  opens above the other windows with the keyboard focus. It now runs through XWayland there.
+- On GNOME with Wayland, the global hotkey works again instead of being refused with "An app id is required".
+  GNOME asks to confirm the shortcut on the first start.
 
 ## [0.1.0] - 2026-07-29
 

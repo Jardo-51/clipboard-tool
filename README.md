@@ -34,9 +34,9 @@ drops it.
 
 | Feature | X11 | Wayland (KDE / GNOME 48+) | Wayland (wlroots: Sway/Hyprland) | Windows | macOS |
 |---|---|---|---|---|---|
-| Global hotkey | ✅ | ✅ portal | ⚠️ use tray "Show history" | ✅ | ✅¹ |
+| Global hotkey | ✅ | ✅ portal⁵ | ⚠️ use tray "Show history" | ✅ | ✅¹ |
 | Clipboard history | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Auto-paste | ✅ | ⚠️ manual Ctrl+V² | ✅ virtual keyboard | ✅ | ✅¹ |
+| Auto-paste | ✅ | ⚠️ needs permission² | ✅ virtual keyboard | ✅ | ✅¹ |
 | Autostart | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Tray icon | ✅³ | ✅³ | ✅³ | ⏳⁴ | ⏳⁴ |
 
@@ -44,14 +44,25 @@ drops it.
 Privacy & Security → Accessibility) for the hotkey and paste injection.
 ² The injection backend is chosen by `enigo` at runtime, not by this app: it is
 built with the `wayland` feature on top of the default `x11rb`, and tries the
-wlroots virtual-keyboard protocol first, then X11/XTEST. GNOME and KDE implement
-neither, and libei — which is what they *do* support — needs enigo's
-`libei_tokio` feature and isn't compiled in, so there the item is placed on the
+wlroots virtual-keyboard protocol first, then X11/XTEST. GNOME and KDE don't
+implement the former. Recent GNOME versions let XTEST through once you allow it:
+the first paste after login opens a **Remote Desktop** dialog, where **Allow
+Remote Interaction** + **Share** enables auto-paste until you log out. If you
+cancel it, or the desktop doesn't pass XTEST on, the item is still on the
 clipboard and you press Ctrl+V yourself.
 ³ Linux tray needs a StatusNotifier host. KDE and most desktops have one;
 **GNOME requires the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/)**.
 ⁴ Tray on Windows/macOS needs to share the winit event loop and is not wired yet;
 the app still runs and the hotkey works.
+⁵ On the first start GNOME asks you to confirm the shortcut; press **Add**. It
+can be changed later on the app's page in Settings. The desktop only accepts
+shortcuts from apps it can identify, so the app writes a (hidden) desktop entry
+to `~/.local/share/applications/io.github.jardo_51.ClipboardTool.desktop`.
+
+On a Wayland session the popup runs through **XWayland**, because a regular
+Wayland window can't hide itself, stay above other windows or take the focus.
+Without XWayland (no `DISPLAY`) the popup falls back to a Wayland window with
+those limitations.
 
 ## Build & run
 
@@ -269,6 +280,7 @@ src/
     inject.rs    # enigo-based paste injection
   tray.rs        # GTK-thread tray (Linux)
   wayland.rs     # GlobalShortcuts portal hotkey (Linux/Wayland)
+  desktop_entry.rs # .desktop file that identifies the app to the portal (Linux)
   autostart.rs   # auto-launch wrapper + CLI
 ```
 

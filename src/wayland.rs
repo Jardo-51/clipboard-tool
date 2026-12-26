@@ -55,6 +55,14 @@ where
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     use futures_util::StreamExt;
 
+    // Before anything else: the portal settles which app a connection belongs to
+    // on the first call it gets.
+    if let Err(e) = register_app_id().await {
+        // Not fatal. Portals without the host registry predate the check that
+        // makes it necessary, and others may identify the app by other means.
+        eprintln!("wayland hotkey: could not register the app with the portal: {e}");
+    }
+
     let shortcuts = GlobalShortcuts::new().await?;
     let session = shortcuts.create_session(Default::default()).await?;
 
@@ -64,9 +72,16 @@ where
     }
 
     // On first run this may show a portal dialog to confirm the binding.
-    shortcuts
+    let bound = shortcuts
         .bind_shortcuts(&session, &[shortcut], None, Default::default())
-        .await?;
+        .await?
+        .response()?;
+    if bound.shortcuts().is_empty() {
+        eprintln!(
+            "wayland hotkey: the desktop did not assign a shortcut. Open the popup \
+             from the tray icon's \"Show history\" instead."
+        );
+    }
 
     let mut activations = shortcuts.receive_activated().await?;
     while let Some(event) = activations.next().await {
@@ -75,6 +90,30 @@ where
         }
     }
     Ok(())
+}
+
+/// Tell the portal which app this process is, so that the shortcut can be stored
+/// under it. See [`crate::desktop_entry`] for why that takes a desktop file.
+#[cfg(target_os = "linux")]
+async fn register_app_id() -> Result<(), String> {
+    use crate::desktop_entry;
+
+    let written = desktop_entry::ensure_installed()?;
+    let app_id: ashpd::AppID = desktop_entry::APP_ID
+        .parse()
+        .map_err(|e: ashpd::Error| e.to_string())?;
+
+    // The portal notices a new desktop file through a directory monitor, so one
+    // written just now can take a moment to be found.
+    let mut attempts = if written { 10 } else { 1 };
+    loop {
+        attempts -= 1;
+        match ashpd::register_host_app(app_id.clone()).await {
+            Ok(()) => return Ok(()),
+            Err(e) if attempts == 0 => return Err(e.to_string()),
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
+        }
+    }
 }
 
 /// Convert a `global-hotkey`-style string ("ctrl+shift+KeyV") into the portal's

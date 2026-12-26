@@ -26,7 +26,7 @@ drops it.
 | Clipboard write | `x11rb` on Linux, `arboard` elsewhere |
 | Popup UI | `egui`/`eframe` (one small native window) |
 | Global hotkey | `global-hotkey` (X11/Windows/macOS) or the XDG GlobalShortcuts portal via `ashpd` (Wayland) |
-| Paste injection | clipboard write + `enigo` (synthesize Ctrl/Cmd+V) |
+| Paste injection | clipboard write + Ctrl/Cmd+V through `enigo`, or the XDG RemoteDesktop portal via `ashpd` (Wayland) |
 | Autostart | `auto-launch` |
 | Tray | `tray-icon` |
 
@@ -42,14 +42,14 @@ drops it.
 
 ¹ macOS requires granting **Accessibility** permission (System Settings →
 Privacy & Security → Accessibility) for the hotkey and paste injection.
-² The injection backend is chosen by `enigo` at runtime, not by this app: it is
-built with the `wayland` feature on top of the default `x11rb`, and tries the
-wlroots virtual-keyboard protocol first, then X11/XTEST. GNOME and KDE don't
-implement the former. Recent GNOME versions let XTEST through once you allow it:
-the first paste after login opens a **Remote Desktop** dialog, where **Allow
-Remote Interaction** + **Share** enables auto-paste until you log out. If you
-cancel it, or the desktop doesn't pass XTEST on, the item is still on the
-clipboard and you press Ctrl+V yourself.
+² GNOME and KDE let an app press keys in other apps only with your permission,
+which is requested through the XDG RemoteDesktop portal. The first paste opens a
+**Remote Desktop** dialog: turn on **Allow Remote Interaction**, leave **Remember
+This Selection** ticked and press **Share**, and you aren't asked again. If you
+cancel, the item is still on the clipboard and you press Ctrl+V yourself. To be
+asked again, delete `~/.local/share/clipboard-tool/paste-permission`. Desktops
+without that portal are served by `enigo`, which uses the wlroots
+virtual-keyboard protocol, or X11/XTEST.
 ³ Linux tray needs a StatusNotifier host. KDE and most desktops have one;
 **GNOME requires the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/)**.
 ⁴ Tray on Windows/macOS needs to share the winit event loop and is not wired yet;
@@ -285,7 +285,8 @@ src/
   persist.rs     # JSON history load/save (atomic)
   platform/
     mod.rs       # session detection + backend selection
-    inject.rs    # enigo-based paste injection
+    inject.rs    # paste injection (portal or enigo)
+    portal.rs    # Ctrl+V through the RemoteDesktop portal (Linux/Wayland)
   tray.rs        # GTK-thread tray (Linux)
   wayland.rs     # GlobalShortcuts portal hotkey (Linux/Wayland)
   desktop_entry.rs # .desktop file that identifies the app to the portal (Linux)

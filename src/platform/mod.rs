@@ -7,17 +7,22 @@
 //! popup has yielded focus).
 
 mod inject;
+#[cfg(target_os = "linux")]
+mod portal;
 
 pub use inject::InputInjector;
 
 /// Build the input injector appropriate for the current OS/session.
 ///
-/// Every platform uses the `enigo`-based backend, and deliberately so: `enigo`
-/// already selects between the Wayland virtual-keyboard protocol and X11 at
-/// runtime, so branching on [`detect_session`] here would only second-guess it.
-/// A libei backend for GNOME/KDE is the one case that would need its own arm —
-/// see [`inject::EnigoInjector`] for why it isn't wired up.
+/// Desktops that guard synthetic input with a permission (GNOME, KDE) get the
+/// portal-based backend, which falls back to `enigo` where there is no such
+/// portal. `enigo` itself selects between the Wayland virtual-keyboard protocol
+/// and X11 at runtime.
 pub fn default_injector() -> Box<dyn InputInjector> {
+    #[cfg(target_os = "linux")]
+    if detect_session() == SessionType::Wayland {
+        return Box::new(inject::PortalInjector);
+    }
     Box::new(inject::EnigoInjector)
 }
 

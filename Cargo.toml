@@ -30,11 +30,12 @@ tray-icon = "0.24.1"
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 arboard = "3.6.1"
 
-# Linux-only: the GTK tray loop and the Wayland GlobalShortcuts portal hotkey.
+# Linux-only: the GTK tray loop and the Wayland portals (hotkey, paste).
 # Kept off the Windows/macOS builds to stay lean there.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
-ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "global_shortcuts"] }
+# `screencast` isn't used, but `remote_desktop` doesn't compile without it.
+ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "global_shortcuts", "remote_desktop", "screencast"] }
 tokio = { version = "1.53.1", features = ["rt", "net", "time", "macros"] }
 futures-util = "0.3"
 # Only for its X11 event-loop extension: the popup runs through XWayland on a
@@ -45,7 +46,7 @@ winit = { version = "0.30.13", default-features = false, features = ["x11"] }
 # Already in the tree through winit.
 x11rb = "0.13.2"
 # logind's Session.Active, to hold clipboard reads while the session is in the
-# background (see src/session.rs). Already in the tree through ashpd, whose
+# background (see src/session.rs), and the paste portal's connection. Already in the tree through ashpd, whose
 # `tokio` feature this has to match.
 zbus = { version = "5.18.0", default-features = false, features = ["tokio"] }
 

@@ -38,51 +38,67 @@ pub trait InputInjector: Send + Sync {
     fn paste(&self, text: &str) -> Result<(), String>;
 }
 
-/// Cross-platform backend: `enigo` for the keystrokes, and for the clipboard
-/// `arboard`, or [`crate::x11_owner`] on Linux.
-///
-/// `enigo` picks its own transport when [`Enigo::new`] runs, so there is no
-/// session branching to do here: we build it with the `wayland` feature on top
-/// of the default `x11rb`, and it tries the wlroots virtual-keyboard protocol
-/// first, then X11/XTEST. libei is *not* compiled in (that would need enigo's
-/// `libei_tokio` feature), so GNOME and KDE, which don't implement
-/// `zwp_virtual_keyboard_manager_v1`, get XTEST through XWayland. Recent GNOME
-/// versions ask the user to allow that on the first paste of a login session.
-/// The keystroke is lost without an error if they refuse, and the user is left
-/// to press Ctrl+V themselves.
+/// Backend for Wayland sessions: the RemoteDesktop portal where the desktop has
+/// one (GNOME, KDE), which asks the user for permission once, and otherwise
+/// `enigo` (wlroots compositors have a virtual-keyboard protocol instead).
+#[cfg(target_os = "linux")]
+pub struct PortalInjector;
+
+#[cfg(target_os = "linux")]
+impl InputInjector for PortalInjector {
+    fn paste(&self, text: &str) -> Result<(), String> {
+        use super::portal::{press_paste, PortalError};
+
+        set_clipboard(text)?;
+        match press_paste() {
+            Ok(()) => Ok(()),
+            Err(PortalError::Failed(e)) => Err(e),
+            Err(PortalError::Unavailable(e)) => press_paste_with_enigo()
+                .map_err(|enigo| format!("{enigo}; no RemoteDesktop portal either: {e}")),
+        }
+    }
+}
+
+/// Backend for everything else, using `enigo` for the keystrokes.
 pub struct EnigoInjector;
 
 impl InputInjector for EnigoInjector {
     fn paste(&self, text: &str) -> Result<(), String> {
-        // 1. Set the clipboard.
         set_clipboard(text)?;
-
-        // 2. Synthesize the paste shortcut into the focused window.
-        let mut enigo = Enigo::new(&Settings::default())
-            .map_err(|e| format!("input backend unavailable: {e}"))?;
-
-        // Drop any modifier the user is still holding from the hotkey, so the
-        // target sees exactly the paste shortcut. Releasing a modifier that
-        // isn't down is a no-op.
-        for modifier in STRAY_MODIFIERS {
-            let _ = enigo.key(modifier, Direction::Release);
-        }
-
-        enigo
-            .key(PASTE_MODIFIER, Direction::Press)
-            .map_err(|e| e.to_string())?;
-        let v = enigo.key(Key::Unicode('v'), Direction::Click);
-        // Always release the modifier, even if the 'v' click failed, so we
-        // never leave Ctrl/Cmd stuck down.
-        let _ = enigo.key(PASTE_MODIFIER, Direction::Release);
-        v.map_err(|e| e.to_string())?;
-
-        // 3. Don't close the input backend right behind the keystroke.
-        std::thread::sleep(INPUT_GRACE);
-        Ok(())
+        press_paste_with_enigo()
     }
 }
 
+/// `enigo` picks its own transport: built with the `wayland` feature on top of
+/// the default `x11rb`, it tries the wlroots virtual-keyboard protocol first,
+/// then X11/XTEST.
+fn press_paste_with_enigo() -> Result<(), String> {
+    let mut enigo =
+        Enigo::new(&Settings::default()).map_err(|e| format!("input backend unavailable: {e}"))?;
+
+    // Drop any modifier the user is still holding from the hotkey, so the
+    // target sees exactly the paste shortcut. Releasing a modifier that
+    // isn't down is a no-op.
+    for modifier in STRAY_MODIFIERS {
+        let _ = enigo.key(modifier, Direction::Release);
+    }
+
+    enigo
+        .key(PASTE_MODIFIER, Direction::Press)
+        .map_err(|e| e.to_string())?;
+    let v = enigo.key(Key::Unicode('v'), Direction::Click);
+    // Always release the modifier, even if the 'v' click failed, so we
+    // never leave Ctrl/Cmd stuck down.
+    let _ = enigo.key(PASTE_MODIFIER, Direction::Release);
+    v.map_err(|e| e.to_string())?;
+
+    // Don't close the input backend right behind the keystroke.
+    std::thread::sleep(INPUT_GRACE);
+    Ok(())
+}
+
+/// Put `text` on the clipboard: through [`crate::x11_owner`] on Linux, `arboard`
+/// elsewhere.
 #[cfg(target_os = "linux")]
 fn set_clipboard(text: &str) -> Result<(), String> {
     crate::x11_owner::set_text(text).map_err(|e| format!("failed to set clipboard: {e}"))

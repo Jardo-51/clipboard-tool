@@ -40,8 +40,8 @@ fn install_into(dir: &Path, exe: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-/// `NoDisplay` keeps the entry out of the app grid: launching the app from there
-/// while it already runs would start a second daemon.
+/// The entry must stay visible, i.e. without `NoDisplay`: GNOME Settings lists
+/// only visible apps, and the app's page there is where its shortcut is changed.
 fn render(exe: &str) -> String {
     format!(
         "[Desktop Entry]\n\
@@ -50,8 +50,7 @@ fn render(exe: &str) -> String {
          Comment=Clipboard history manager\n\
          Exec={}\n\
          Icon=edit-paste\n\
-         Terminal=false\n\
-         NoDisplay=true\n",
+         Terminal=false\n",
         quote_exec(exe)
     )
 }
@@ -106,6 +105,7 @@ mod tests {
         assert_eq!(install_into(&apps, Path::new("/new/ct")), Ok(true));
         let written = std::fs::read_to_string(apps.join(format!("{APP_ID}.desktop"))).unwrap();
         assert!(written.contains("Exec=\"/new/ct\"\n"));
+        assert!(!written.contains("NoDisplay"));
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -11,7 +11,7 @@
 //!
 //! This module owns the shared state and the wiring between those threads; the
 //! pieces live in [`history`], [`persist`], [`config`], [`watcher`], [`tray`],
-//! [`autostart`], [`desktop_entry`], [`wayland`], [`session`] and [`platform`].
+//! [`autostart`], [`desktop_entry`], [`instance`], [`wayland`], [`session`] and [`platform`].
 
 // Hide the console window on Windows in release builds.
 #![cfg_attr(
@@ -24,6 +24,8 @@ mod config;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 mod history;
+#[cfg(target_os = "linux")]
+mod instance;
 mod persist;
 mod platform;
 mod session;
@@ -97,6 +99,19 @@ fn main() -> eframe::Result<()> {
     if let Some(code) = run_cli() {
         std::process::exit(code);
     }
+
+    #[cfg(target_os = "linux")]
+    let instance = match instance::claim() {
+        Ok(instance::Claim::First(instance)) => Some(instance),
+        Ok(instance::Claim::AlreadyRunning) => {
+            println!("clipboard-tool is already running; opened its popup.");
+            return Ok(());
+        }
+        Err(e) => {
+            eprintln!("instance: cannot tell whether the app already runs ({e}); starting anyway");
+            None
+        }
+    };
 
     let config = Config::load();
     let history_path = if config.persist {
@@ -186,6 +201,12 @@ fn main() -> eframe::Result<()> {
                     .store(true, Ordering::SeqCst);
                 ctx_for_hotkeys.request_repaint();
             };
+
+            // Launching the app again asks for the popup just like the hotkey.
+            #[cfg(target_os = "linux")]
+            if let Some(instance) = instance {
+                instance.spawn_listener(on_hotkey.clone());
+            }
 
             if use_portal_hotkey {
                 wayland::spawn_portal_hotkey(portal_trigger, on_hotkey);

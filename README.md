@@ -54,10 +54,12 @@ clipboard and you press Ctrl+V yourself.
 **GNOME requires the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/)**.
 ⁴ Tray on Windows/macOS needs to share the winit event loop and is not wired yet;
 the app still runs and the hotkey works.
-⁵ On the first start GNOME asks you to confirm the shortcut; press **Add**. It
-can be changed later on the app's page in Settings. The desktop only accepts
-shortcuts from apps it can identify, so the app writes a (hidden) desktop entry
-to `~/.local/share/applications/io.github.jardo_51.ClipboardTool.desktop`.
+⁵ On the first start GNOME asks you to confirm the shortcut; press **Add**. From
+then on the desktop's own setting counts and `hotkey` in `config.toml` is
+ignored; change the shortcut in Settings → Apps → Clipboard Tool → Global
+Shortcuts. The desktop only accepts shortcuts from apps it can identify, so the
+app writes a desktop entry to
+`~/.local/share/applications/io.github.jardo_51.ClipboardTool.desktop`.
 
 On a Wayland session the popup runs through **XWayland**, because a regular
 Wayland window can't hide itself, stay above other windows or take the focus.
@@ -253,6 +255,11 @@ persist = true
   pasted back later as if it were the real thing — and the clipboard itself is
   untouched, so Ctrl+V still pastes it in full.
 
+## Launching it again
+
+On Linux only one instance runs per user. Launching the app while it is already
+running, e.g. from the app grid, opens the popup of the running one.
+
 ## Tray menu
 
 - **Show history** — open the popup (same as the hotkey)
@@ -282,6 +289,7 @@ src/
   tray.rs        # GTK-thread tray (Linux)
   wayland.rs     # GlobalShortcuts portal hotkey (Linux/Wayland)
   desktop_entry.rs # .desktop file that identifies the app to the portal (Linux)
+  instance.rs    # single instance; a second launch opens the popup (Linux)
   autostart.rs   # auto-launch wrapper + CLI
 ```
 

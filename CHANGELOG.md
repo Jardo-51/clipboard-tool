@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- On Linux, launching the app while it is already running opens the popup instead of starting a second instance.
+
 ### Changed
 
 - [#15](https://github.com/Jardo-51/clipboard-tool/issues/15) The popup now opens with the first item below the favorites selected
@@ -19,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Wayland, the popup no longer stays on the desktop as a black rectangle while it should be hidden, and it
   opens above the other windows with the keyboard focus. It now runs through XWayland there.
 - On GNOME with Wayland, the global hotkey works again instead of being refused with "An app id is required".
-  GNOME asks to confirm the shortcut on the first start.
+  GNOME asks to confirm the shortcut on the first start; it can be changed on the app's page in Settings.
 - On Wayland, items picked in the popup can be pasted into Chromium-based browsers, which got an empty text before.
 
 ## [0.1.0] - 2026-07-29

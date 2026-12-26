@@ -76,7 +76,12 @@ where
         .bind_shortcuts(&session, &[shortcut], None, Default::default())
         .await?;
     let assigned = match request.response() {
-        Ok(bound) => !bound.shortcuts().is_empty(),
+        // GNOME leaves a shortcut without a key out of the list, KDE lists it
+        // with an empty description.
+        Ok(bound) => bound
+            .shortcuts()
+            .iter()
+            .any(|s| !s.trigger_description().is_empty()),
         // Refused. Keep listening: KDE registers the shortcut without a key then,
         // and the user can assign one in its settings later.
         Err(ashpd::Error::Response(_)) => false,

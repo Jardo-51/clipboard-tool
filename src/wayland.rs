@@ -139,7 +139,7 @@ pub fn to_portal_trigger(hotkey: &str) -> Option<String> {
             "ctrl" | "control" => "CTRL".to_string(),
             "shift" => "SHIFT".to_string(),
             "alt" | "option" => "ALT".to_string(),
-            "super" | "meta" | "cmd" | "command" | "win" => "SUPER".to_string(),
+            "super" | "meta" | "cmd" | "command" | "win" => "LOGO".to_string(),
             _ => {
                 // A key code such as "KeyV" or "Digit1" → the bare key ("v", "1").
                 let key = token
@@ -193,10 +193,7 @@ mod tests {
 
     #[test]
     fn maps_super_and_digits() {
-        assert_eq!(
-            to_portal_trigger("super+Digit1").as_deref(),
-            Some("SUPER+1")
-        );
+        assert_eq!(to_portal_trigger("super+Digit1").as_deref(), Some("LOGO+1"));
     }
 
     #[test]

@@ -152,6 +152,13 @@ once at login. The `CLIPBOARD_TOOL_EXE="$0"` line matters: without it
 entry, and *that* starts with no environment and fails as above (see
 [Autostart](#autostart)).
 
+The same goes for the app's icon in the desktop's app grid. On Wayland each start
+points the entry behind it (`~/.local/share/applications/*.desktop`) at the
+executable that is running, or at `CLIPBOARD_TOOL_EXE` if set. So after running a
+build straight from the dev shell, even with `cargo run`, the icon launches that
+bare binary, which fails without a message unless the app is already running.
+Starting the installed copy or the launcher script once fixes the entry.
+
 A binary built entirely outside nix, against your own system libraries, runs directly
 (doesn't need the Nix shell or launcher script).
 
@@ -211,8 +218,9 @@ Windows, and a LaunchAgent on macOS. You can also toggle it from the tray menu.
 
 Packagers: if your package puts a launcher script at the user-facing path (as
 the Nix package here does via `wrapProgram`), set `CLIPBOARD_TOOL_EXE` to that
-path. Autostart uses it in preference to `current_exe()`, which would otherwise
-resolve past the wrapper to the inner binary and start without its environment.
+path. Autostart and the app grid entry use it in preference to `current_exe()`,
+which would otherwise resolve past the wrapper to the inner binary and start
+without its environment.
 
 ## Configuration
 

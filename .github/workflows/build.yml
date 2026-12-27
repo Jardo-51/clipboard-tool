@@ -13,6 +13,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Makes the cached dependencies smaller. Failed tests still show the file and
+  # the line of the panic.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
   check:

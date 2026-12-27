@@ -68,13 +68,16 @@ those limitations.
 
 ## Build & run
 
-The toolchain and all native libraries are provided by a Nix flake dev shell —
-nothing is installed system-wide.
+Building needs a stable Rust toolchain, for example from
+[rustup](https://rustup.rs). On Linux it also needs a few native libraries. On
+Debian and Ubuntu:
+
+```sh
+sudo apt install build-essential pkg-config libgtk-3-dev \
+  libayatana-appindicator3-dev libxdo-dev libxkbcommon-dev libwayland-dev
+```
 
 ```bash
-# enter the dev shell (first run downloads the toolchain)
-nix develop
-
 # run the daemon; then copy a few things and press Ctrl+Shift+V (the default)
 cargo run
 
@@ -89,119 +92,24 @@ opening a PR. The bulk-format commit is listed in `.git-blame-ignore-revs`, so
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` keeps `git blame`
 useful (GitHub applies it automatically).
 
-With [direnv](https://direnv.net/): `direnv allow` auto-enters the shell.
+### Binary for regular usage
 
-### Which build do I want?
-
-Native dev libraries are required to be present on the machine. You can either:
-
-- use the project's Nix shell, which provides all required libraries
-(see `flake.nix` for the exact list: X11/Wayland/GL, `xdotool`/libxdo,
-GTK3 + libayatana-appindicator on Linux)
-
-or:
-
-- skip Nix by droping the `nix develop -c` part from the commands below,
-in which case you need to ensure manually that you have the libraries installed —
-along with a Rust toolchain and `pkg-config`, which the dev shell also supplies.
-
-There are several options to build and run the app:
-
-#### Local development iteration/debugging
-
-Fastest build and run, creates an un-optimized binary suitable for debugging:
+`cargo run` creates an un-optimized binary suitable for debugging. For everyday
+use, build an optimized one:
 
 ```sh
-nix develop -c cargo run
+cargo build --release
 ```
 
-#### Binary for regular usage
+The result is `target/release/clipboard-tool`, which can be started from
+anywhere. It uses the size-optimized profile (`opt-level = "z"`, LTO, one codegen
+unit), so it is much slower to link than a debug build.
 
-Build an optimized binary for everyday use, build is slower than the first option, but still
-takes advantage of the Cargo cache, so it's not terrible:
-
-```sh
-nix develop -c cargo build --release
-```
-
-When building with Nix, the resulting binary in `target/release/` carries no runtime environment
-of its own: started outside the shell, wgpu finds the host's GL/Vulkan drivers instead of nix's
-and the popup dies with `FailedToCreateSurfaceForAnyBackend`.
-
-Therefore it either has to be run from the Nix dev shell:
-
-```sh
-nix develop -c target/release/clipboard-tool
-```
-
-Or you can create a small launcher script, which can be executed from anywhere (recommended):
-
-```sh
-#!/bin/sh
-# ~/bin/clipboard-tool — fast rebuilds, launchable from anywhere
-DIR=/path/to/repository
-export CLIPBOARD_TOOL_EXE="$0"
-exec nix develop "$DIR" -c "$DIR/target/release/clipboard-tool" "$@"
-```
-
-You can put this script in a directory on your `$PATH`.
-
-`nix develop -c` costs ~0.4s at startup, which is irrelevant for a daemon launched
-once at login. The `CLIPBOARD_TOOL_EXE="$0"` line matters: without it
-`--enable-autostart` writes the bare `target/release` binary into the `.desktop`
-entry, and *that* starts with no environment and fails as above (see
-[Autostart](#autostart)).
-
-The same goes for the app's icon in the desktop's app grid. On Wayland each start
-points the entry behind it (`~/.local/share/applications/*.desktop`) at the
-executable that is running, or at `CLIPBOARD_TOOL_EXE` if set. So after running a
-build straight from the dev shell, even with `cargo run`, the icon launches that
-bare binary, which fails without a message unless the app is already running.
-Starting the installed copy or the launcher script once fixes the entry.
-
-A binary built entirely outside nix, against your own system libraries, runs directly
-(doesn't need the Nix shell or launcher script).
-
-Note that `target/release` still uses the size-optimized profile
-(`opt-level = "z"`, LTO, one codegen unit), so it is much slower to link than a
-debug build — just nowhere near a cold `nix build`.
-
-#### Install as a Nix package
-
-Slowest option to build, but needs nothing beyond Nix itself — no dev shell to enter,
-and nix supplies the same native libraries to the sandbox.
-
-**`nix build` is for packaging, not for iterating.** It compiles in a sandbox with
-no access to `target/`, and nix caches whole derivations rather than object files,
-so *every* source change recompiles everything — all dependencies included, at
-`lto = true` / `codegen-units = 1`. There is no "second build is fast". Don't reach
-for it just to try out a code change.
-
-The only thing `nix build` gives the binary that cargo doesn't is the **runtime
-environment**: `LD_LIBRARY_PATH` plus the Mesa GL/Vulkan variables, which
-`wrapProgram` bakes into `result/bin/clipboard-tool`. That is why this one runs from
-anywhere, with no dev shell around it, while the binary in `target/` — the same code
-without that wrapper — does not.
-
-```bash
-# builds a wrapped, runnable binary at ./result/bin/clipboard-tool
-nix build
-
-# or install into your profile
-nix profile install .
-
-# update after pulling/making code changes
-nix profile upgrade clipboard-tool
-
-# remove
-nix profile remove clipboard-tool
-```
-
-Once installed into your profile, `clipboard-tool` is on your `PATH`
-(`~/.nix-profile/bin`) and can be launched from any directory by just typing
-`clipboard-tool` — it needs a graphical session (Wayland/X). The wrapped binary
-carries its own GL/Vulkan driver environment, so the popup renders outside the
-dev shell too.
+On Wayland each start points the app's icon in the desktop's app grid
+(`~/.local/share/applications/*.desktop`) at the executable that is running, or
+at `CLIPBOARD_TOOL_EXE` if set (see [Autostart](#autostart)). So after `cargo
+run`, the icon launches the debug build. Starting the release build once fixes
+the entry.
 
 ## Autostart
 
@@ -216,11 +124,10 @@ This registers the running executable as a login item: a
 `~/.config/autostart/*.desktop` entry on Linux, a `Run` registry value on
 Windows, and a LaunchAgent on macOS. You can also toggle it from the tray menu.
 
-Packagers: if your package puts a launcher script at the user-facing path (as
-the Nix package here does via `wrapProgram`), set `CLIPBOARD_TOOL_EXE` to that
-path. Autostart and the app grid entry use it in preference to `current_exe()`,
-which would otherwise resolve past the wrapper to the inner binary and start
-without its environment.
+Packagers: if your package puts a launcher script at the user-facing path, set
+`CLIPBOARD_TOOL_EXE` to that path. Autostart and the app grid entry use it in
+preference to `current_exe()`, which would otherwise resolve past the wrapper to
+the inner binary and start without its environment.
 
 ## Configuration
 

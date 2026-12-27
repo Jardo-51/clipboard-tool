@@ -1,5 +1,1 @@
 /target
-
-# `nix build` output symlinks (result, result-1, … for extra outputs).
-/result
-/result-*

@@ -18,12 +18,10 @@ const EXE_OVERRIDE_VAR: &str = "CLIPBOARD_TOOL_EXE";
 /// Normally that is `current_exe()`, but it can't be used unconditionally:
 /// wrapper-based packaging puts a launcher script at the user-facing path and
 /// moves the real ELF aside, and `current_exe()` resolves through
-/// `/proc/self/exe` to the moved ELF. This project's own Nix package does
-/// exactly that (`wrapProgram` → `.clipboard-tool-wrapped`), and the wrapper is
-/// what sets `LD_LIBRARY_PATH` and the GL/Vulkan driver variables the tray,
-/// input injection and wgpu popup all need. Writing the inner path into the
-/// `.desktop` entry would produce an autostarted instance that silently fails to
-/// dlopen those libraries.
+/// `/proc/self/exe` to the moved ELF. The wrapper may set variables the app
+/// needs, such as `LD_LIBRARY_PATH` or the location of the GL/Vulkan drivers.
+/// Writing the inner path into the `.desktop` entry would then produce an
+/// autostarted instance that silently fails to dlopen those libraries.
 ///
 /// So prefer `CLIPBOARD_TOOL_EXE` when the packaging sets it and it still
 /// points at something that exists; otherwise fall back to `current_exe()`.

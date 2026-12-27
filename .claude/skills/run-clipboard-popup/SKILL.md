@@ -1,6 +1,6 @@
 ---
 name: run-clipboard-popup
-description: Launch clipboard-tool and drive its egui popup on a real X display — build in the nix dev shell, seed a throwaway history, trigger the hotkey, screenshot the window. Use when asked to run or start this app, screenshot the popup, or confirm a UI change looks right in the real app rather than in tests.
+description: Launch clipboard-tool and drive its egui popup on a real X display — build it, seed a throwaway history, trigger the hotkey, screenshot the window. Use when asked to run or start this app, screenshot the popup, or confirm a UI change looks right in the real app rather than in tests.
 user-invocable: true
 allowed-tools:
   - Bash
@@ -15,11 +15,7 @@ actually look at. Verified on a Linux host with a live X session.
 
 ## Rules that are not optional
 
-1. **Everything runs under `nix develop -c`.** Launching the binary directly
-   dies with `Wgpu(CreateSurfaceError(... FailedToCreateSurfaceForAnyBackend))`.
-   The dev shell is what supplies mesa, `LIBGL_DRIVERS_PATH`, and
-   `VK_DRIVER_FILES` (lavapipe as the software fallback) — see `flake.nix`.
-2. **Never send Enter to the popup, and never click a row anywhere but its star
+1. **Never send Enter to the popup, and never click a row anywhere but its star
    or trash button.** Both run `commit_selection`, which puts the entry on the
    real clipboard and synthesizes a real paste into whichever window regains
    focus. On a live desktop that types into the user's editor or browser. The
@@ -30,7 +26,7 @@ actually look at. Verified on a Linux host with a live X session.
    per-row star and trash buttons are safe to click — they only edit the
    throwaway history — but they sit a few pixels from the rest of the row, which
    commits, so read "Driving the mouse" below before aiming at them.
-3. **Sandbox the XDG dirs.** Without this the app reads and rewrites the user's
+2. **Sandbox the XDG dirs.** Without this the app reads and rewrites the user's
    real clipboard history at `~/.local/share/clipboard-tool/history.json` —
    which holds whatever passwords and tokens they have copied.
 
@@ -86,9 +82,10 @@ printf 'hotkey = "ctrl+shift+F9"\n' > /tmp/ct-run/config/clipboard-tool/config.t
 
 ## Step 3 — Build and launch
 
-`cargo run` builds and launches in one `nix develop` entry. Entering the shell
-costs ~1s warm and ~3s when nix's eval cache is cold, so a separate
-`cargo build` step just pays that twice for nothing.
+`cargo run` builds and launches in one step. If it dies with
+`Wgpu(CreateSurfaceError(... FailedToCreateSurfaceForAnyBackend))`, the machine
+has no usable GL/Vulkan driver; on Debian and Ubuntu `mesa-vulkan-drivers`
+includes a software fallback.
 
 Pick the display from `$DISPLAY`, or `ls /tmp/.X11-unix/` if it is unset.
 Blanking `WAYLAND_DISPLAY` forces `detect_session()` down the X11 path, where
@@ -98,7 +95,7 @@ portal path cannot be driven this way.
 ```bash
 DISPLAY=:2 WAYLAND_DISPLAY= \
   XDG_DATA_HOME=/tmp/ct-run/data XDG_CONFIG_HOME=/tmp/ct-run/config \
-  nix develop -c cargo run > /tmp/ct-run/app.log 2>&1 &
+  cargo run > /tmp/ct-run/app.log 2>&1 &
 for i in $(seq 600); do pgrep -x clipboard-tool >/dev/null && break; sleep 0.5; done
 ```
 
@@ -207,7 +204,7 @@ Each icon button draws a frame and a tooltip under the pointer — "Remove from
 history" for the trash, "Add to favorites"/"Remove from favorites" for the star
 just left of it — so the screenshot tells you which button you are on, or
 whether you are on the row around them; anywhere on that row other than a button
-commits, pasting into the user's desktop (rule 2). Do not treat a near-miss as
+commits, pasting into the user's desktop (rule 1). Do not treat a near-miss as
 harmless: a click that lands a few pixels short of the icon is still inside the
 row, so it pastes. Only a click that misses the popup entirely is inert — that
 one focuses another window and the popup auto-dismisses on focus loss, which is

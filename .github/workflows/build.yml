@@ -34,10 +34,9 @@ jobs:
       # libappindicator-sys, libxdo-sys, and xkbcommon. libgtk-3-dev pulls in
       # the X11 headers the rest of the tree needs.
       #
-      # This is deliberately narrower than flake.nix's `libs`, which also covers
-      # what gets dlopen'd at *runtime* (libGL, libei, the X11 extension libs).
-      # Nothing here runs the GUI, so those aren't required — but flake.nix
-      # stays the source of truth if this list ever needs to grow.
+      # What gets dlopen'd at *runtime* (libGL, libei, the X11 extension libs) is
+      # left out, since nothing here runs the GUI. Keep the list in sync with the
+      # one in README.md.
       #
       # xvfb isn't a build dependency: it provides the X server for the X11
       # tests below.

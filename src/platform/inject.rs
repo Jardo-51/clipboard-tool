@@ -1,6 +1,8 @@
 //! Pasting in two steps: place text on the clipboard, then synthesize a paste
 //! (Ctrl+V, or Cmd+V on macOS) into whatever window currently has focus.
 
+#[cfg(windows)]
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
@@ -122,7 +124,31 @@ pub fn set_clipboard(text: &str) -> Result<(), String> {
     arboard::Clipboard::new()
         .map_err(|e| format!("clipboard unavailable: {e}"))?
         .set_text(text.to_owned())
-        .map_err(|e| format!("failed to set clipboard: {e}"))
+        .map_err(|e| format!("failed to set clipboard: {e}"))?;
+    #[cfg(windows)]
+    OWN_SEQUENCE.store(sequence_number(), Ordering::SeqCst);
+    Ok(())
+}
+
+/// The clipboard's sequence number after the last [`set_clipboard`]. 0 before the
+/// first one.
+#[cfg(windows)]
+static OWN_SEQUENCE: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the clipboard still holds what [`set_clipboard`] put there. Doesn't
+/// open the clipboard.
+#[cfg(windows)]
+pub fn holds_own_text() -> bool {
+    let own = OWN_SEQUENCE.load(Ordering::SeqCst);
+    own != 0 && own == sequence_number()
+}
+
+/// Windows increments it with every change of the clipboard. 0 if this process
+/// may not access the clipboard.
+#[cfg(windows)]
+fn sequence_number() -> u32 {
+    // SAFETY: no preconditions.
+    unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() }
 }
 
 /// Presses real keys, so it is ignored by default and needs an unlocked desktop.

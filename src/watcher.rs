@@ -281,7 +281,15 @@ impl Reader {
             return ReadOutcome::Nothing;
         };
         #[cfg(windows)]
-        std::thread::sleep(SETTLE_DELAY);
+        {
+            std::thread::sleep(SETTLE_DELAY);
+            // The item being pasted, which the popup records itself. The paste
+            // is due about now, and reading could keep the target program from
+            // opening the clipboard.
+            if crate::platform::holds_own_text() {
+                return ReadOutcome::Nothing;
+            }
+        }
 
         let mut retries = OCCUPIED_RETRIES;
         loop {

@@ -522,7 +522,14 @@ impl PopupApp {
         }
 
         // While the popup still has the focus — see `set_clipboard`.
-        let copied = chosen.map(|text| platform::set_clipboard(&text));
+        let copied = chosen.map(|text| {
+            platform::set_clipboard(&text)?;
+            // Elsewhere the watcher does it, but on Windows it leaves our own
+            // text alone, to stay out of the way of the paste.
+            #[cfg(windows)]
+            self.record(&text);
+            Ok::<_, String>(())
+        });
         // The target app must regain focus before we paste.
         self.hide_popup(ctx);
 
@@ -541,6 +548,20 @@ impl PopupApp {
             }
             Some(Err(e)) => eprintln!("paste: {e}"),
             None => {}
+        }
+    }
+
+    /// Record a pasted item as the most recent one, as if it was copied again.
+    #[cfg(windows)]
+    fn record(&self, text: &str) {
+        let changed = self
+            .shared
+            .history
+            .lock()
+            .map(|mut h| h.push(text.to_owned()))
+            .unwrap_or(false);
+        if changed {
+            self.shared.dirty.store(true, Ordering::SeqCst);
         }
     }
 

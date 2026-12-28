@@ -68,7 +68,10 @@ those limitations.
 
 On **Windows**, pasting into a program that runs as administrator works only if
 clipboard-tool runs as administrator too; Windows drops the key presses
-otherwise. The item is still on the clipboard then.
+otherwise. The item is still on the clipboard then. If it already runs without
+administrator rights, choose **Quit** in the tray menu before you start it as
+administrator; otherwise the second launch only opens the popup of the running
+one.
 
 ## Build & run
 

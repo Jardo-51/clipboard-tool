@@ -106,7 +106,7 @@ fn main() -> eframe::Result<()> {
     let instance = match instance::claim() {
         Ok(instance::Claim::First(instance)) => Some(instance),
         Ok(instance::Claim::AlreadyRunning) => {
-            println!("clipboard-tool is already running; opened its popup.");
+            println!("clipboard-tool is already running; asked it to open its popup.");
             return Ok(());
         }
         Err(e) => {

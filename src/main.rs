@@ -20,6 +20,8 @@
 )]
 
 mod autostart;
+#[cfg(windows)]
+mod clipboard_windows;
 mod config;
 #[cfg(target_os = "linux")]
 mod desktop_entry;

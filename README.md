@@ -182,6 +182,12 @@ persist = true
   pasted back later as if it were the real thing — and the clipboard itself is
   untouched, so Ctrl+V still pastes it in full.
 
+- On Windows, a copy that the program marks as not to be recorded, as password
+  managers do with passwords, is left out of the history. That is, one with the
+  clipboard format `ExcludeClipboardContentFromMonitorProcessing`, or with
+  `CanIncludeInClipboardHistory` set to 0. On other systems, and with programs
+  that don't mark their copies, passwords are recorded like any other text.
+
 ## Launching it again
 
 On Linux and Windows only one instance runs per user. Launching the app while it
@@ -207,6 +213,7 @@ Project layout:
 src/
   main.rs        # daemon wiring, session detection, CLI, event loop, egui popup
   watcher.rs     # clipboard watcher; holds reads while the session is inactive
+  clipboard_windows.rs # copies marked as not to be recorded (Windows)
   x11_reader.rs  # X11 clipboard text reader with a persistent requestor window
   x11_owner.rs   # puts the pasted item on the X11 clipboard and serves it
   session.rs     # logind: is this login session the active one? (Linux)

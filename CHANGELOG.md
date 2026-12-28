@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Linux and Windows, launching the app while it is already running opens the popup instead of starting a second
   instance.
 - On Windows, there is a tray icon with the same menu as on Linux.
+- On Windows, copies marked as not to be recorded, as password managers do with passwords, are left out of the history.
 
 ### Changed
 

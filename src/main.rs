@@ -335,7 +335,7 @@ fn spawn_persistence(shared: Arc<Shared>) {
 /// Not for the daemon: closing the terminal would end it.
 #[cfg(windows)]
 fn attach_parent_console() {
-    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK, FILE_TYPE_PIPE};
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_UNKNOWN};
     use windows_sys::Win32::System::Console::{
         AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
         STD_OUTPUT_HANDLE,
@@ -343,17 +343,13 @@ fn attach_parent_console() {
 
     // Attaching points the output at the console even if cmd.exe redirected it
     // (`clipboard-tool --help > file`), so put a redirection back afterwards.
+    // Any known type is one, also `> nul`, which is a character device like the
+    // console. Without a redirection there is no handle yet.
     // SAFETY: these accept any handle value, including null and stale ones.
     unsafe {
         let redirected = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
             .map(|id| (id, GetStdHandle(id)))
-            .map(|(id, h)| {
-                (
-                    id,
-                    h,
-                    matches!(GetFileType(h), FILE_TYPE_DISK | FILE_TYPE_PIPE),
-                )
-            });
+            .map(|(id, h)| (id, h, GetFileType(h) != FILE_TYPE_UNKNOWN));
         // Fails if there already is a console (debug builds) or the parent has
         // none to share; the output then goes where it would have gone anyway.
         AttachConsole(ATTACH_PARENT_PROCESS);

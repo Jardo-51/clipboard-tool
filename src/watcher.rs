@@ -195,6 +195,7 @@ enum ReadOutcome {
     /// trying again wouldn't fix.
     Nothing,
     /// The owner didn't answer in time.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     TimedOut,
 }
 
@@ -245,6 +246,23 @@ impl Reader {
     }
 }
 
+/// How long to leave the clipboard alone after a change on Windows.
+///
+/// Only one program can have it open at a time, and many (everything that copies
+/// through OLE, such as .NET) open it twice per copy: to announce the text, and
+/// again to store it. A read in between makes the second one fail, and as the
+/// text isn't there yet, the read also waits for the program it is blocking. The
+/// user then gets an error from the program they copied in.
+#[cfg(windows)]
+const SETTLE_DELAY: Duration = Duration::from_millis(100);
+
+/// How often, and how many times, to try again while another program has the
+/// clipboard open. Giving up loses the copy, as no other change is reported.
+#[cfg(not(target_os = "linux"))]
+const OCCUPIED_INTERVAL: Duration = Duration::from_millis(50);
+#[cfg(not(target_os = "linux"))]
+const OCCUPIED_RETRIES: usize = 10;
+
 #[cfg(not(target_os = "linux"))]
 struct Reader(Option<arboard::Clipboard>);
 
@@ -259,9 +277,27 @@ impl Reader {
     }
 
     fn read(&mut self) -> ReadOutcome {
-        match self.0.as_mut().map(|c| c.get_text()) {
-            Some(Ok(text)) => ReadOutcome::Text(text),
-            _ => ReadOutcome::Nothing,
+        let Some(clipboard) = self.0.as_mut() else {
+            return ReadOutcome::Nothing;
+        };
+        #[cfg(windows)]
+        std::thread::sleep(SETTLE_DELAY);
+
+        let mut retries = OCCUPIED_RETRIES;
+        loop {
+            match clipboard.get_text() {
+                Ok(text) => return ReadOutcome::Text(text),
+                Err(arboard::Error::ClipboardOccupied) if retries > 0 => {
+                    retries -= 1;
+                    std::thread::sleep(OCCUPIED_INTERVAL);
+                }
+                Err(arboard::Error::ClipboardOccupied) => {
+                    eprintln!("clipboard read failed: another program keeps it open");
+                    return ReadOutcome::Nothing;
+                }
+                // Mostly a clipboard without text.
+                Err(_) => return ReadOutcome::Nothing,
+            }
         }
     }
 }

@@ -24,7 +24,8 @@ mod config;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 mod history;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+#[cfg_attr(windows, path = "instance_windows.rs")]
 mod instance;
 mod persist;
 mod platform;
@@ -101,7 +102,7 @@ fn main() -> eframe::Result<()> {
         std::process::exit(code);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     let instance = match instance::claim() {
         Ok(instance::Claim::First(instance)) => Some(instance),
         Ok(instance::Claim::AlreadyRunning) => {
@@ -170,6 +171,7 @@ fn main() -> eframe::Result<()> {
             .with_decorations(false)
             .with_always_on_top()
             .with_resizable(false)
+            .with_taskbar(false)
             .with_visible(false),
         ..Default::default()
     };
@@ -202,7 +204,7 @@ fn main() -> eframe::Result<()> {
             };
 
             // Launching the app again asks for the popup just like the hotkey.
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             if let Some(instance) = instance {
                 instance.spawn_listener(on_hotkey.clone());
             }
@@ -220,7 +222,7 @@ fn main() -> eframe::Result<()> {
                 });
             }
 
-            // Tray icon (its own GTK loop on Linux; no-op elsewhere for now).
+            // Tray icon (on a thread with its own event loop; no-op on macOS).
             tray::spawn(shared.clone(), ctx.clone());
 
             Ok(Box::new(PopupApp::new(shared.clone())))
@@ -325,10 +327,48 @@ fn spawn_persistence(shared: Arc<Shared>) {
     });
 }
 
+/// Let the command-line options print to the terminal they were typed in. Release
+/// builds are GUI programs, which Windows starts without a console.
+///
+/// Not for the daemon: closing the terminal would end it.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK, FILE_TYPE_PIPE};
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+        STD_OUTPUT_HANDLE,
+    };
+
+    // Attaching points the output at the console even if cmd.exe redirected it
+    // (`clipboard-tool --help > file`), so put a redirection back afterwards.
+    // SAFETY: these accept any handle value, including null and stale ones.
+    unsafe {
+        let redirected = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+            .map(|id| (id, GetStdHandle(id)))
+            .map(|(id, h)| {
+                (
+                    id,
+                    h,
+                    matches!(GetFileType(h), FILE_TYPE_DISK | FILE_TYPE_PIPE),
+                )
+            });
+        // Fails if there already is a console (debug builds) or the parent has
+        // none to share; the output then goes where it would have gone anyway.
+        AttachConsole(ATTACH_PARENT_PROCESS);
+        for (id, handle, keep) in redirected {
+            if keep {
+                SetStdHandle(id, handle);
+            }
+        }
+    }
+}
+
 /// Handle one-shot command-line subcommands. Returns `Some(exit_code)` if a
 /// command was handled and the process should exit, or `None` to launch the UI.
 fn run_cli() -> Option<i32> {
     let arg = std::env::args().nth(1)?;
+    #[cfg(windows)]
+    attach_parent_console();
     match arg.as_str() {
         "--enable-autostart" => Some(match autostart::enable() {
             Ok(()) => {

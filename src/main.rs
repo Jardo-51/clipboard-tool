@@ -189,7 +189,7 @@ fn main() -> eframe::Result<()> {
     // takes ownership of `shared`.
     let shared_main = shared.clone();
 
-    eframe::run_native(
+    let result = eframe::run_native(
         "clipboard-tool",
         native_options,
         Box::new(move |cc| {
@@ -229,9 +229,14 @@ fn main() -> eframe::Result<()> {
 
             Ok(Box::new(PopupApp::new(shared.clone())))
         }),
-    )?;
+    );
 
     drop(hotkey_manager);
+    #[cfg(windows)]
+    if let Err(e) = &result {
+        show_fatal_error(&shared_main, e);
+    }
+    result?;
     save_history(&shared_main); // best-effort flush if the loop ever returns
     Ok(())
 }
@@ -359,6 +364,37 @@ fn attach_parent_console() {
             }
         }
     }
+}
+
+/// Tell the user why the app is about to end, and wait until they close the
+/// message. Release builds have no console to print the error to.
+#[cfg(windows)]
+fn show_fatal_error(shared: &Shared, error: &eframe::Error) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND,
+    };
+
+    // If the popup's window couldn't be created, the app no longer counts as
+    // running, so another one can start while the message is open. Never unlock
+    // the history again, so that this one can't overwrite the other's file.
+    std::mem::forget(shared.history.lock());
+
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let text = wide(&format!(
+        "clipboard-tool has to close because of an error:\n\n{error}\n\n\
+         A likely cause is a graphics driver that doesn't support OpenGL 2.0 or \
+         newer, as in some virtual machines and remote desktop sessions."
+    ));
+    let title = wide("clipboard-tool");
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+        )
+    };
 }
 
 /// Handle one-shot command-line subcommands. Returns `Some(exit_code)` if a

@@ -38,7 +38,7 @@ drops it.
 | Clipboard history | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Auto-paste | ✅ | ⚠️ needs permission² | ✅ virtual keyboard | ✅ | ✅¹ |
 | Autostart | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Tray icon | ✅³ | ✅³ | ✅³ | ⏳⁴ | ⏳⁴ |
+| Tray icon | ✅³ | ✅³ | ✅³ | ✅ | ⏳⁴ |
 
 ¹ macOS requires granting **Accessibility** permission (System Settings →
 Privacy & Security → Accessibility) for the hotkey and paste injection.
@@ -52,7 +52,7 @@ without that portal are served by `enigo`, which uses the wlroots
 virtual-keyboard protocol, or X11/XTEST.
 ³ Linux tray needs a StatusNotifier host. KDE and most desktops have one;
 **GNOME requires the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/)**.
-⁴ Tray on Windows/macOS needs to share the winit event loop and is not wired yet;
+⁴ Tray on macOS needs to share the winit event loop and is not wired yet;
 the app still runs and the hotkey works.
 ⁵ On the first start GNOME asks you to confirm the shortcut; press **Add**. From
 then on the desktop's own setting counts and `hotkey` in `config.toml` is
@@ -66,11 +66,19 @@ Wayland window can't hide itself, stay above other windows or take the focus.
 Without a reachable XWayland the popup falls back to a Wayland window with
 those limitations.
 
+On **Windows**, pasting into a program that runs as administrator works only if
+clipboard-tool runs as administrator too; Windows drops the key presses
+otherwise. The item is still on the clipboard then. If it already runs without
+administrator rights, choose **Quit** in the tray menu before you start it as
+administrator; otherwise the second launch only opens the popup of the running
+one.
+
 ## Build & run
 
 Building needs a stable Rust toolchain, for example from
-[rustup](https://rustup.rs). On Linux it also needs a few native libraries. On
-Debian and Ubuntu:
+[rustup](https://rustup.rs). On Windows rustup also offers to install the Visual
+Studio C++ build tools, which are needed for linking. On Linux it needs a few
+native libraries. On Debian and Ubuntu:
 
 ```sh
 sudo apt install build-essential pkg-config libgtk-3-dev \
@@ -101,8 +109,9 @@ use, build an optimized one:
 cargo build --release
 ```
 
-The result is `target/release/clipboard-tool`, which can be started from
-anywhere. It uses the size-optimized profile (`opt-level = "z"`, LTO, one codegen
+The result is `target/release/clipboard-tool` (`clipboard-tool.exe` on Windows,
+where it runs without a console window), which can be started from anywhere.
+It uses the size-optimized profile (`opt-level = "z"`, LTO, one codegen
 unit), so it is much slower to link than a debug build.
 
 On Wayland each start points the app's icon in the desktop's app grid
@@ -132,7 +141,8 @@ the inner binary and start without its environment.
 ## Configuration
 
 A commented `config.toml` is created on first run in the platform config dir
-(`~/.config/clipboard-tool/config.toml` on Linux):
+(`~/.config/clipboard-tool/config.toml` on Linux,
+`%APPDATA%\clipboard-tool\config.toml` on Windows):
 
 ```toml
 # global shortcut: "<modifiers>+<Code>". Modifiers: ctrl, shift, alt, super.
@@ -154,8 +164,9 @@ persist = true
   **Show history** instead, or pick a different `hotkey`. On Wayland the tray
   never shows it, because the shortcut set in the desktop counts there (see
   [Platform support](#platform-support)).
-- History is persisted to `~/.local/share/clipboard-tool/history.json` (Linux),
-  written atomically (temp file + rename), flushed every few seconds when it
+- History is persisted to `~/.local/share/clipboard-tool/history.json` (Linux) or
+  `%APPDATA%\clipboard-tool\history.json` (Windows), written atomically
+  (temp file + rename), flushed every few seconds when it
   changes and on quit. Each entry is stored as `{"text": …, "favorite": …}`; a
   file written by an older build — a plain array of strings — still loads, with
   nothing starred. A file that can't be parsed at all is moved aside to
@@ -171,10 +182,17 @@ persist = true
   pasted back later as if it were the real thing — and the clipboard itself is
   untouched, so Ctrl+V still pastes it in full.
 
+- On Windows, a copy that the program marks as not to be recorded, as password
+  managers do with passwords, is left out of the history. That is, one with the
+  clipboard format `ExcludeClipboardContentFromMonitorProcessing`, or with
+  `CanIncludeInClipboardHistory` set to 0. On other systems, and with programs
+  that don't mark their copies, passwords are recorded like any other text.
+
 ## Launching it again
 
-On Linux only one instance runs per user. Launching the app while it is already
-running, e.g. from the app grid, opens the popup of the running one.
+On Linux and Windows only one instance runs per user. Launching the app while it
+is already running, e.g. from the app grid or the Start menu, opens the popup of
+the running one.
 
 ## Tray menu
 
@@ -195,6 +213,7 @@ Project layout:
 src/
   main.rs        # daemon wiring, session detection, CLI, event loop, egui popup
   watcher.rs     # clipboard watcher; holds reads while the session is inactive
+  clipboard_windows.rs # copies marked as not to be recorded (Windows)
   x11_reader.rs  # X11 clipboard text reader with a persistent requestor window
   x11_owner.rs   # puts the pasted item on the X11 clipboard and serves it
   session.rs     # logind: is this login session the active one? (Linux)
@@ -205,12 +224,16 @@ src/
     mod.rs       # session detection + backend selection
     inject.rs    # paste injection (portal or enigo)
     portal.rs    # Ctrl+V through the RemoteDesktop portal (Linux/Wayland)
-  tray.rs        # GTK-thread tray (Linux)
+  tray.rs        # tray on its own thread (Linux, Windows)
   wayland.rs     # GlobalShortcuts portal hotkey (Linux/Wayland)
   desktop_entry.rs # .desktop file that identifies the app to the portal (Linux)
   instance.rs    # single instance; a second launch opens the popup (Linux)
+  instance_windows.rs # the same for Windows
   autostart.rs   # auto-launch wrapper + CLI
 ```
 
 The Wayland portal hotkey and the tray require a live desktop session and are
 verified by compilation + unit tests; they need on-device testing.
+
+On Windows, `cargo test -- --ignored windows_` also checks the paste injection. It
+opens a small window for a moment and presses Ctrl+V in it.

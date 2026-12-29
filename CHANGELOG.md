@@ -9,7 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- On Linux, launching the app while it is already running opens the popup instead of starting a second instance.
+- On Linux and Windows, launching the app while it is already running opens the popup instead of starting a second
+  instance.
+- On Windows, there is a tray icon with the same menu as on Linux.
+- On Windows, copies marked as not to be recorded, as password managers do with passwords, are left out of the history.
 
 ### Changed
 
@@ -27,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Wayland, a `hotkey` with `super` is no longer rejected by the desktop.
 - With several monitors, the popup is centered on one of them instead of relative to the corner of the whole desktop.
 - On X11, the popup gets the keyboard focus also with window managers that don't focus new windows by themselves.
+- On Windows, copying in other programs no longer fails now and then while the app runs.
+- On Windows, starting on login works also if the path to the app contains a space. If you enabled it with an older
+  version from such a path, turn it off and on again, or run `clipboard-tool --enable-autostart` once.
+- On Windows, `--help` and the other command-line options print their output in release builds.
+- On Windows, items are pasted also with keyboard layouts that have no "v", such as Cyrillic or Greek.
+- On Windows, the popup has no button in the taskbar.
 
 ## [0.2.0] - 2026-12-26
 

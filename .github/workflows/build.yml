@@ -67,3 +67,22 @@ jobs:
       # ignored by plain `cargo test`, since they need a display.
       - name: X11 tests
         run: xvfb-run -a cargo test -- --ignored x11_
+
+  # Formatting doesn't depend on the platform, so it's only checked above.
+  windows:
+    name: clippy / test (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test

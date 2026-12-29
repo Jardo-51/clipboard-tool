@@ -43,9 +43,21 @@ pub(crate) fn exe_path() -> Result<PathBuf, String> {
 /// Build an [`AutoLaunch`] targeting the executable users are meant to invoke.
 fn handle() -> Result<AutoLaunch, String> {
     let exe = exe_path()?;
-    AutoLaunchBuilder::new()
+    let exe = exe.to_string_lossy();
+    // `auto-launch` writes the path into the `Run` value as it is, and Windows
+    // reads that value as a command line: unquoted, a path with a space in it
+    // (`C:\Program Files\…`) is split there.
+    #[cfg(windows)]
+    let exe = format!("\"{exe}\"");
+
+    let mut builder = AutoLaunchBuilder::new();
+    // The default tries to register for all users first, which succeeds when the
+    // app happens to run as administrator.
+    #[cfg(windows)]
+    builder.set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser);
+    builder
         .set_app_name(APP_NAME)
-        .set_app_path(&exe.to_string_lossy())
+        .set_app_path(&exe)
         // On macOS, register as a LaunchAgent (plist in ~/Library/LaunchAgents).
         .set_macos_launch_mode(MacOSLaunchMode::LaunchAgent)
         .build()

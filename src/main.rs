@@ -20,11 +20,14 @@
 )]
 
 mod autostart;
+#[cfg(windows)]
+mod clipboard_windows;
 mod config;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 mod history;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+#[cfg_attr(windows, path = "instance_windows.rs")]
 mod instance;
 mod persist;
 mod platform;
@@ -101,11 +104,11 @@ fn main() -> eframe::Result<()> {
         std::process::exit(code);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     let instance = match instance::claim() {
         Ok(instance::Claim::First(instance)) => Some(instance),
         Ok(instance::Claim::AlreadyRunning) => {
-            println!("clipboard-tool is already running; opened its popup.");
+            println!("clipboard-tool is already running; asked it to open its popup.");
             return Ok(());
         }
         Err(e) => {
@@ -170,6 +173,7 @@ fn main() -> eframe::Result<()> {
             .with_decorations(false)
             .with_always_on_top()
             .with_resizable(false)
+            .with_taskbar(false)
             .with_visible(false),
         ..Default::default()
     };
@@ -202,7 +206,7 @@ fn main() -> eframe::Result<()> {
             };
 
             // Launching the app again asks for the popup just like the hotkey.
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             if let Some(instance) = instance {
                 instance.spawn_listener(on_hotkey.clone());
             }
@@ -220,7 +224,7 @@ fn main() -> eframe::Result<()> {
                 });
             }
 
-            // Tray icon (its own GTK loop on Linux; no-op elsewhere for now).
+            // Tray icon (on a thread with its own event loop; no-op on macOS).
             tray::spawn(shared.clone(), ctx.clone());
 
             Ok(Box::new(PopupApp::new(shared.clone())))
@@ -325,10 +329,44 @@ fn spawn_persistence(shared: Arc<Shared>) {
     });
 }
 
+/// Let the command-line options print to the terminal they were typed in. Release
+/// builds are GUI programs, which Windows starts without a console.
+///
+/// Not for the daemon: closing the terminal would end it.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_UNKNOWN};
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+        STD_OUTPUT_HANDLE,
+    };
+
+    // Attaching points the output at the console even if cmd.exe redirected it
+    // (`clipboard-tool --help > file`), so put a redirection back afterwards.
+    // Any known type is one, also `> nul`, which is a character device like the
+    // console. Without a redirection there is no handle yet.
+    // SAFETY: these accept any handle value, including null and stale ones.
+    unsafe {
+        let redirected = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+            .map(|id| (id, GetStdHandle(id)))
+            .map(|(id, h)| (id, h, GetFileType(h) != FILE_TYPE_UNKNOWN));
+        // Fails if there already is a console (debug builds) or the parent has
+        // none to share; the output then goes where it would have gone anyway.
+        AttachConsole(ATTACH_PARENT_PROCESS);
+        for (id, handle, keep) in redirected {
+            if keep {
+                SetStdHandle(id, handle);
+            }
+        }
+    }
+}
+
 /// Handle one-shot command-line subcommands. Returns `Some(exit_code)` if a
 /// command was handled and the process should exit, or `None` to launch the UI.
 fn run_cli() -> Option<i32> {
     let arg = std::env::args().nth(1)?;
+    #[cfg(windows)]
+    attach_parent_console();
     match arg.as_str() {
         "--enable-autostart" => Some(match autostart::enable() {
             Ok(()) => {
@@ -480,7 +518,14 @@ impl PopupApp {
         }
 
         // While the popup still has the focus — see `set_clipboard`.
-        let copied = chosen.map(|text| platform::set_clipboard(&text));
+        let copied = chosen.map(|text| {
+            platform::set_clipboard(&text)?;
+            // Elsewhere the watcher does it, but on Windows it leaves our own
+            // text alone, to stay out of the way of the paste.
+            #[cfg(windows)]
+            self.record(&text);
+            Ok::<_, String>(())
+        });
         // The target app must regain focus before we paste.
         self.hide_popup(ctx);
 
@@ -499,6 +544,20 @@ impl PopupApp {
             }
             Some(Err(e)) => eprintln!("paste: {e}"),
             None => {}
+        }
+    }
+
+    /// Record a pasted item as the most recent one, as if it was copied again.
+    #[cfg(windows)]
+    fn record(&self, text: &str) {
+        let changed = self
+            .shared
+            .history
+            .lock()
+            .map(|mut h| h.push(text.to_owned()))
+            .unwrap_or(false);
+        if changed {
+            self.shared.dirty.store(true, Ordering::SeqCst);
         }
     }
 

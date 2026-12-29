@@ -14,7 +14,8 @@ dirs = "6.0.0"
 # thread panics at startup ("there is no reactor running"). With panic=abort in
 # release this aborts the whole app. We don't need AT-SPI for this popup, so we
 # re-list eframe's other defaults minus accesskit (web_screen_reader is web-only).
-eframe = { version = "0.35.0", default-features = false, features = ["default_fonts", "wayland", "wgpu", "x11"] }
+# The renderer, `wgpu` by default, is chosen per platform below.
+eframe = { version = "0.35.0", default-features = false, features = ["default_fonts", "wayland", "x11"] }
 egui = "0.35.0"
 # `wayland` enables the virtual-keyboard injection backend (wlroots: Sway/Hyprland);
 # enigo auto-selects X11 vs Wayland at runtime.
@@ -50,6 +51,16 @@ x11rb = { version = "0.13.2", features = ["xkb"] }
 # background (see src/session.rs), and the paste portal's connection. Already in the tree through ashpd, whose
 # `tokio` feature this has to match.
 zbus = { version = "5.18.0", default-features = false, features = ["tokio"] }
+
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.35.0", default-features = false, features = ["wgpu"] }
+
+# `glow` (OpenGL) on Windows: `wgpu` loads the Vulkan, DirectX 12 and OpenGL
+# drivers there and keeps them loaded, which takes about 300 MB instead of 100 MB.
+[target.'cfg(windows)'.dependencies.eframe]
+version = "0.35.0"
+default-features = false
+features = ["glow"]
 
 # Windows-only: the tray's message loop, the single-instance event, the console
 # output of the command-line options and the clipboard formats that ask not to

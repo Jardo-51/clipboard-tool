@@ -1,7 +1,11 @@
 //! Pasting in two steps: place text on the clipboard, then synthesize a paste
 //! (Ctrl+V, or Cmd+V on macOS) into whatever window currently has focus.
 
+#[cfg(windows)]
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+#[cfg(not(target_os = "linux"))]
+use std::time::Instant;
 
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 
@@ -119,10 +123,96 @@ pub fn set_clipboard(text: &str) -> Result<(), String> {
 
 #[cfg(not(target_os = "linux"))]
 pub fn set_clipboard(text: &str) -> Result<(), String> {
-    arboard::Clipboard::new()
-        .map_err(|e| format!("clipboard unavailable: {e}"))?
-        .set_text(text.to_owned())
-        .map_err(|e| format!("failed to set clipboard: {e}"))
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|e| format!("clipboard unavailable: {e}"))?;
+    retry_while_occupied(OCCUPIED_TIMEOUT, || clipboard.set_text(text))
+        .map_err(|e| format!("failed to set clipboard: {e}"))?;
+    #[cfg(windows)]
+    OWN_SEQUENCE.store(sequence_number(), Ordering::SeqCst);
+    Ok(())
+}
+
+/// How long to keep trying while another program has the clipboard open. Giving up
+/// means that nothing is pasted, but this blocks the UI thread, so it is shorter
+/// than what the watcher allows itself.
+#[cfg(not(target_os = "linux"))]
+const OCCUPIED_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// Repeat `attempt` until it gets hold of the clipboard or `timeout` is over.
+/// There is no pause in between: `arboard` itself waits about 25 ms before it
+/// reports the clipboard as occupied.
+#[cfg(not(target_os = "linux"))]
+fn retry_while_occupied<T>(
+    timeout: Duration,
+    mut attempt: impl FnMut() -> Result<T, arboard::Error>,
+) -> Result<T, arboard::Error> {
+    let started = Instant::now();
+    loop {
+        match attempt() {
+            Err(arboard::Error::ClipboardOccupied) if started.elapsed() < timeout => {}
+            result => return result,
+        }
+    }
+}
+
+/// The clipboard's sequence number after the last [`set_clipboard`]. 0 before the
+/// first one.
+#[cfg(windows)]
+static OWN_SEQUENCE: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the clipboard still holds what [`set_clipboard`] put there. Doesn't
+/// open the clipboard.
+#[cfg(windows)]
+pub fn holds_own_text() -> bool {
+    let own = OWN_SEQUENCE.load(Ordering::SeqCst);
+    own != 0 && own == sequence_number()
+}
+
+/// Windows increments it with every change of the clipboard. 0 if this process
+/// may not access the clipboard.
+#[cfg(windows)]
+fn sequence_number() -> u32 {
+    // SAFETY: no preconditions.
+    unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
+
+#[cfg(all(test, not(target_os = "linux")))]
+mod tests {
+    use super::*;
+    use arboard::Error;
+
+    #[test]
+    fn an_occupied_clipboard_is_tried_again() {
+        let mut attempts = 0;
+        let result = retry_while_occupied(Duration::from_secs(60), || {
+            attempts += 1;
+            if attempts < 3 {
+                Err(Error::ClipboardOccupied)
+            } else {
+                Ok(())
+            }
+        });
+        assert!(result.is_ok());
+        assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn a_clipboard_that_stays_occupied_is_given_up() {
+        let result: Result<(), _> =
+            retry_while_occupied(Duration::from_millis(20), || Err(Error::ClipboardOccupied));
+        assert!(matches!(result, Err(Error::ClipboardOccupied)));
+    }
+
+    #[test]
+    fn other_errors_are_not_tried_again() {
+        let mut attempts = 0;
+        let result: Result<(), _> = retry_while_occupied(Duration::from_secs(60), || {
+            attempts += 1;
+            Err(Error::ContentNotAvailable)
+        });
+        assert!(matches!(result, Err(Error::ContentNotAvailable)));
+        assert_eq!(attempts, 1);
+    }
 }
 
 /// Presses real keys, so it is ignored by default and needs an unlocked desktop.

@@ -20,6 +20,8 @@
 )]
 
 mod autostart;
+#[cfg(windows)]
+mod clipboard_windows;
 mod config;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
@@ -106,7 +108,7 @@ fn main() -> eframe::Result<()> {
     let instance = match instance::claim() {
         Ok(instance::Claim::First(instance)) => Some(instance),
         Ok(instance::Claim::AlreadyRunning) => {
-            println!("clipboard-tool is already running; opened its popup.");
+            println!("clipboard-tool is already running; asked it to open its popup.");
             return Ok(());
         }
         Err(e) => {
@@ -333,7 +335,7 @@ fn spawn_persistence(shared: Arc<Shared>) {
 /// Not for the daemon: closing the terminal would end it.
 #[cfg(windows)]
 fn attach_parent_console() {
-    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK, FILE_TYPE_PIPE};
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_UNKNOWN};
     use windows_sys::Win32::System::Console::{
         AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
         STD_OUTPUT_HANDLE,
@@ -341,17 +343,13 @@ fn attach_parent_console() {
 
     // Attaching points the output at the console even if cmd.exe redirected it
     // (`clipboard-tool --help > file`), so put a redirection back afterwards.
+    // Any known type is one, also `> nul`, which is a character device like the
+    // console. Without a redirection there is no handle yet.
     // SAFETY: these accept any handle value, including null and stale ones.
     unsafe {
         let redirected = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
             .map(|id| (id, GetStdHandle(id)))
-            .map(|(id, h)| {
-                (
-                    id,
-                    h,
-                    matches!(GetFileType(h), FILE_TYPE_DISK | FILE_TYPE_PIPE),
-                )
-            });
+            .map(|(id, h)| (id, h, GetFileType(h) != FILE_TYPE_UNKNOWN));
         // Fails if there already is a console (debug builds) or the parent has
         // none to share; the output then goes where it would have gone anyway.
         AttachConsole(ATTACH_PARENT_PROCESS);
@@ -520,7 +518,14 @@ impl PopupApp {
         }
 
         // While the popup still has the focus — see `set_clipboard`.
-        let copied = chosen.map(|text| platform::set_clipboard(&text));
+        let copied = chosen.map(|text| {
+            platform::set_clipboard(&text)?;
+            // Elsewhere the watcher does it, but on Windows it leaves our own
+            // text alone, to stay out of the way of the paste.
+            #[cfg(windows)]
+            self.record(&text);
+            Ok::<_, String>(())
+        });
         // The target app must regain focus before we paste.
         self.hide_popup(ctx);
 
@@ -539,6 +544,20 @@ impl PopupApp {
             }
             Some(Err(e)) => eprintln!("paste: {e}"),
             None => {}
+        }
+    }
+
+    /// Record a pasted item as the most recent one, as if it was copied again.
+    #[cfg(windows)]
+    fn record(&self, text: &str) {
+        let changed = self
+            .shared
+            .history
+            .lock()
+            .map(|mut h| h.push(text.to_owned()))
+            .unwrap_or(false);
+        if changed {
+            self.shared.dirty.store(true, Ordering::SeqCst);
         }
     }
 

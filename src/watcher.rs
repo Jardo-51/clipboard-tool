@@ -281,11 +281,19 @@ impl Reader {
             return ReadOutcome::Nothing;
         };
         #[cfg(windows)]
-        std::thread::sleep(SETTLE_DELAY);
+        {
+            std::thread::sleep(SETTLE_DELAY);
+            // The item being pasted, which the popup records itself. The paste
+            // is due about now, and reading could keep the target program from
+            // opening the clipboard.
+            if crate::platform::holds_own_text() {
+                return ReadOutcome::Nothing;
+            }
+        }
 
         let mut retries = OCCUPIED_RETRIES;
         loop {
-            match clipboard.get_text() {
+            match read_text(clipboard) {
                 Ok(text) => return ReadOutcome::Text(text),
                 Err(arboard::Error::ClipboardOccupied) if retries > 0 => {
                     retries -= 1;
@@ -295,11 +303,34 @@ impl Reader {
                     eprintln!("clipboard read failed: another program keeps it open");
                     return ReadOutcome::Nothing;
                 }
-                // Mostly a clipboard without text.
+                // Mostly a clipboard without text, or one not to be recorded.
                 Err(_) => return ReadOutcome::Nothing,
             }
         }
     }
+}
+
+/// The clipboard's text, unless the program that put it there asks not to record
+/// it, as password managers do.
+#[cfg(windows)]
+fn read_text(clipboard: &mut arboard::Clipboard) -> Result<String, arboard::Error> {
+    use crate::clipboard_windows::is_marked_private;
+
+    // Checked on both sides of the read, which opens the clipboard on its own:
+    // a password copied in between would otherwise slip through.
+    if is_marked_private()? {
+        return Err(arboard::Error::ContentNotAvailable);
+    }
+    let text = clipboard.get_text()?;
+    if is_marked_private()? {
+        return Err(arboard::Error::ContentNotAvailable);
+    }
+    Ok(text)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn read_text(clipboard: &mut arboard::Clipboard) -> Result<String, arboard::Error> {
+    clipboard.get_text()
 }
 
 #[cfg(test)]

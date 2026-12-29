@@ -1,0 +1,6 @@
+<!-- The same glyph as the tray icon, see make_icon in src/tray.rs. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 32 32">
+  <rect x="5" y="4" width="22" height="25" fill="#3b82f6"/>
+  <rect x="8" y="9" width="16" height="17" fill="#f8fafc"/>
+  <rect x="12" y="3" width="8" height="4" fill="#1e40af"/>
+</svg>

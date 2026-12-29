@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Clipboard Tool
+Comment=Clipboard history manager
+Exec=clipboard-tool
+Icon=clipboard-tool
+Categories=Utility;
+Terminal=false

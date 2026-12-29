@@ -1,0 +1,99 @@
+name: AppImage
+run-name: AppImage from ${{ inputs.ref-overwrite || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref-overwrite:
+        description: Branch or tag to build; blank = dispatched ref
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    # The AppImage needs at least the glibc version of the system it's built on,
+    # so don't use the latest one.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref-overwrite || github.ref }}
+          persist-credentials: false
+
+      # The first group is needed for building, keep it in sync with the list in
+      # README.md. The second one is only bundled, see below.
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-3-dev libayatana-appindicator3-dev libxdo-dev \
+            libxkbcommon-dev libwayland-dev \
+            libxcursor1 libxi6 libxkbcommon-x11-0 libxrandr2 libxrender1
+
+      - name: Install linuxdeploy
+        env:
+          URL: https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
+          SHA256: c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+          # The code at the start of the AppImage. Without this file, the latest
+          # one is downloaded during the build and used unverified.
+          RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/linuxdeploy" "$URL"
+          echo "$SHA256  $RUNNER_TEMP/linuxdeploy" | sha256sum --check
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/runtime" "$RUNTIME_URL"
+          echo "$RUNTIME_SHA256  $RUNNER_TEMP/runtime" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/linuxdeploy"
+
+      - name: Build the app
+        run: cargo build --locked --release
+
+      - name: Build the AppImage
+        env:
+          # Runs linuxdeploy without FUSE.
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          version=$(cargo pkgid | sed 's/.*[#@]//')
+          commit=$(git rev-parse --short HEAD)
+          export LDAI_RUNTIME_FILE="$RUNNER_TEMP/runtime"
+          export LDAI_OUTPUT="clipboard-tool-$version-$commit-x86_64.AppImage"
+
+          # The tray and the windowing code load these with dlopen, so linuxdeploy
+          # can't detect them. libX11, libxcb and the graphics drivers are missing
+          # on purpose, AppImages use those of the host.
+          libraries=()
+          for name in libayatana-appindicator3.so.1 libXcursor.so.1 libXi.so.6 \
+            libXrandr.so.2 libXrender.so.1 libxkbcommon.so.0 \
+            libxkbcommon-x11.so.0; do
+            libraries+=(--library "/usr/lib/x86_64-linux-gnu/$name")
+          done
+
+          install -D -m 644 assets/appimage-hook.sh \
+            "$RUNNER_TEMP/AppDir/apprun-hooks/clipboard-tool.sh"
+
+          "$RUNNER_TEMP/linuxdeploy" \
+            --appdir "$RUNNER_TEMP/AppDir" \
+            --executable target/release/clipboard-tool \
+            --desktop-file assets/io.github.jardo_51.ClipboardTool.desktop \
+            --icon-file assets/icon.svg \
+            --icon-filename clipboard-tool \
+            "${libraries[@]}" \
+            --output appimage
+
+          # Fails if a linked library is missing.
+          "./$LDAI_OUTPUT" --help
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: clipboard-tool-*.AppImage
+          # The file is already compressed.
+          archive: false
+          if-no-files-found: error

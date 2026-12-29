@@ -73,6 +73,10 @@ administrator rights, choose **Quit** in the tray menu before you start it as
 administrator; otherwise the second launch only opens the popup of the running
 one.
 
+The popup on Windows needs a graphics driver that supports OpenGL 2.0 or newer,
+which some virtual machines and remote desktop sessions don't have. The app shows
+an error message and closes there.
+
 ## Build & run
 
 Building needs a stable Rust toolchain, for example from

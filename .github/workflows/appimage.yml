@@ -69,10 +69,11 @@ jobs:
           # The tray and the windowing code load these with dlopen, so linuxdeploy
           # can't detect them. libX11, libxcb and the graphics drivers are missing
           # on purpose, AppImages use those of the host.
+          dlopened=(libayatana-appindicator3.so.1 libXcursor.so.1 libXi.so.6
+            libXrandr.so.2 libXrender.so.1 libxkbcommon.so.0
+            libxkbcommon-x11.so.0)
           libraries=()
-          for name in libayatana-appindicator3.so.1 libXcursor.so.1 libXi.so.6 \
-            libXrandr.so.2 libXrender.so.1 libxkbcommon.so.0 \
-            libxkbcommon-x11.so.0; do
+          for name in "${dlopened[@]}"; do
             libraries+=(--library "/usr/lib/x86_64-linux-gnu/$name")
           done
 
@@ -88,7 +89,25 @@ jobs:
             "${libraries[@]}" \
             --output appimage
 
-          # Fails if a linked library is missing.
+          # Starting the app doesn't show that a library isn't bundled, since it's
+          # installed on this system. So look for the files, except for the basic
+          # libraries that linuxdeploy leaves to the host.
+          host_libraries=(ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libgcc_s.so.1
+            libz.so.1 libgpg-error.so.0 libX11.so.6 libxcb.so.1
+            libwayland-client.so.0 libfontconfig.so.1 libfreetype.so.6
+            libfribidi.so.0 libharfbuzz.so.0)
+          available=$(ls "$RUNNER_TEMP/AppDir/usr/lib"
+            printf '%s\n' "${host_libraries[@]}")
+          headers=$(objdump -p "$RUNNER_TEMP"/AppDir/usr/{bin,lib}/*)
+          needed=$(printf '%s\n' "${dlopened[@]}"
+            awk '$1 == "NEEDED" { print $2 }' <<< "$headers")
+          missing=$(sort -u <<< "$needed" | grep -vxF "$available" || true)
+          if [[ -n $missing ]]; then
+            echo "::error::Not in the AppImage: ${missing//$'\n'/ }"
+            exit 1
+          fi
+
+          # Checks that the AppImage starts.
           "./$LDAI_OUTPUT" --help
 
       - uses: actions/upload-artifact@v7

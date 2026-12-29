@@ -127,8 +127,9 @@ the entry.
 ### AppImage
 
 Run the "AppImage" workflow on GitHub to build an AppImage for x86_64. It uses
-the selected branch or tag, unless a different one is entered. The result is
-attached to the workflow run. It needs glibc 2.39 or newer.
+the selected branch or tag, unless a different one is entered. Versions up to
+0.2.0 can't be built this way, because they lack the files in `assets`. The
+result is attached to the workflow run. It needs glibc 2.39 or newer.
 
 Make the downloaded file executable before starting it. The autostart and app
 grid entries point at the file. So if you move it, or replace it with a newer

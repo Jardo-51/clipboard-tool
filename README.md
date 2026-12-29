@@ -124,6 +124,31 @@ at `CLIPBOARD_TOOL_EXE` if set (see [Autostart](#autostart)). So after `cargo
 run`, the icon launches the debug build. Starting the release build once fixes
 the entry.
 
+### AppImage
+
+Run the "AppImage" workflow on GitHub to build an AppImage for x86_64. It uses
+the selected branch or tag, unless a different one is entered. Versions up to
+0.2.0 can't be built this way, because they lack the files in `assets`. The
+result is attached to the workflow run. It needs glibc 2.39 or newer.
+
+Make the downloaded file executable before starting it. The autostart and app
+grid entries point at the file. So if you move it, or replace it with a newer
+build, which has a different name, quit the running app, start the file from its
+new place and turn autostart off and on again.
+
+### Windows executable
+
+Run the "Windows EXE" workflow on GitHub to build an executable for x86_64. It
+uses the selected branch or tag, unless a different one is entered. The result is
+attached to the workflow run. It's a single file that runs without installation.
+
+The executable isn't signed, so Windows may show a SmartScreen warning when it's
+started for the first time. Select "More info" and "Run anyway" to start it.
+
+Autostart points at the file here too. After moving it or replacing it with a
+newer build, quit the running app, start the new file and turn autostart off and
+on again.
+
 ## Autostart
 
 ```bash

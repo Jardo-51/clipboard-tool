@@ -1,0 +1,52 @@
+name: Windows EXE
+run-name: Windows EXE from ${{ inputs.ref-overwrite || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref-overwrite:
+        description: Branch or tag to build; blank = dispatched ref
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref-overwrite || github.ref }}
+          persist-credentials: false
+
+      - name: Build the app
+        env:
+          # Links the C runtime statically. Otherwise the app would only start on
+          # systems with the Visual C++ Redistributable.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --locked --release
+
+      - name: Name the executable
+        run: |
+          version=$(cargo pkgid | sed 's/.*[#@]//')
+          commit=$(git rev-parse --short HEAD)
+          output="clipboard-tool-$version-$commit-x86_64.exe"
+          cp target/release/clipboard-tool.exe "$output"
+          "./$output" --help
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: clipboard-tool-*.exe
+          # Makes the file downloadable without a ZIP around it.
+          archive: false
+          if-no-files-found: error
